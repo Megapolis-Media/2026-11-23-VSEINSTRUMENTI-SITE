@@ -1,6 +1,6 @@
 # Шаблон веб-проекта Megapolis Media
 
-[ВИ.FM — локальный пульт эфира](broadcast/README.md) для Windows. [Скачать портативный выпуск](https://github.com/Megapolis-Media/2026-11-23-VSEINSTRUMENTI-SITE/releases/tag/vi-fm-studio-v1.1.0).
+[ВИ.FM — локальный пульт эфира](broadcast/README.md) для Windows. [Скачать портативный выпуск](https://github.com/Megapolis-Media/2026-11-23-VSEINSTRUMENTI-SITE/releases/tag/vi-fm-studio-v1.1.1).
 
 Стартовый репозиторий для командной разработки сайтов, в том числе с AI-ассистентами. Код приложения и технология сборки выбираются отдельно.
 
