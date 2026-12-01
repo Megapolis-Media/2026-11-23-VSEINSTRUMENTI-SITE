@@ -22,6 +22,7 @@ internal sealed class Launcher : Form
     private static readonly Color Muted = Color.FromArgb(171, 192, 210);
     private static readonly Color Red = Color.FromArgb(201, 24, 37);
     private static readonly Color ErrorTone = Color.FromArgb(255, 164, 170);
+    private static readonly string VersionLabel = "v" + Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
     private static readonly Choice[] Displays = {
         new Choice("Бегущая строка", "/display/captions"),
         new Choice("Номинации", "/display/nominees"),
@@ -83,11 +84,18 @@ internal sealed class Launcher : Form
     public Launcher(string data, int? preferredPort)
     {
         this.data = data;
-        Text = "ВИ.FM Студия";
+        Text = Application.ProductName + " " + VersionLabel;
         using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Vifm.Icon"))
             brandIcon = resource == null ? null : new Icon(resource, 48, 48);
         Icon = brandIcon ?? SystemIcons.Application;
-        brandMark = Icon.ToBitmap();
+        using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Vifm.BrandMark.png"))
+        {
+            if (resource != null)
+            {
+                using (var image = Image.FromStream(resource))
+                    brandMark = new Bitmap(image);
+            }
+        }
         Font = new Font("Segoe UI", 10);
         AutoScaleMode = AutoScaleMode.Dpi;
         var area = Screen.PrimaryScreen.WorkingArea;
@@ -146,9 +154,10 @@ internal sealed class Launcher : Form
         header.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
         layout.Controls.Add(header, 0, 0);
 
-        var title = MakeTable(4, 1);
+        var title = MakeTable(5, 1);
         title.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
         title.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 194));
+        title.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 63));
         title.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         title.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
         title.Controls.Add(new PictureBox {
@@ -156,14 +165,18 @@ internal sealed class Launcher : Form
             Dock = DockStyle.Fill, Margin = new Padding(0, 1, 8, 6)
         }, 0, 0);
         title.Controls.Add(new Label {
-            Text = Text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+            Text = Application.ProductName, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
             Margin = Padding.Empty, Font = new Font(Font.FontFamily, 19, FontStyle.Bold)
         }, 1, 0);
+        title.Controls.Add(new Label {
+            Text = VersionLabel, Dock = DockStyle.Fill, Margin = Padding.Empty,
+            ForeColor = Muted, TextAlign = ContentAlignment.MiddleLeft
+        }, 2, 0);
         status.TextAlign = ContentAlignment.MiddleLeft;
-        title.Controls.Add(status, 2, 0);
+        title.Controls.Add(status, 3, 0);
         var exit = Button("Выйти");
         exit.Click += delegate { ExitStudio(); };
-        title.Controls.Add(exit, 3, 0);
+        title.Controls.Add(exit, 4, 0);
         header.Controls.Add(title, 0, 0);
 
         var connection = MakeTable(3, 2);
@@ -506,7 +519,7 @@ internal sealed class Launcher : Form
         menu.Dispose();
         if (server != null) server.Dispose();
         base.Dispose(disposing);
-        brandMark.Dispose();
+        if (brandMark != null) brandMark.Dispose();
         if (brandIcon != null) brandIcon.Dispose();
     }
 }

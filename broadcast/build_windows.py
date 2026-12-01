@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -14,7 +15,6 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent
 PROJECT = APP.parent
 MODEL = "vosk-model-small-ru-0.22"
-EXE = "VI-FM-Studio.exe"
 WEBVIEW2_ASSEMBLIES = ("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll")
 VOSK_DLLS = ("libvosk.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll")
 PYTHON_EXTENSIONS = ("_ctypes.pyd", "_socket.pyd", "libffi-8.dll", "select.pyd",
@@ -147,20 +147,27 @@ def main():
     if not compiler.is_file():
         parser.error("Для сборки нужен компилятор C# из .NET Framework 4.")
 
+    launcher = APP / "desktop" / "Launcher.cs"
     try:
         webview2_assemblies, webview2_loader, webview2_licenses = webview2_files(
             arguments.webview2_sdk.resolve()
         )
+        versions = re.findall(r'(?m)^\[assembly:\s*AssemblyVersion\("([0-9]+\.[0-9]+\.[0-9]+)\.0"\)\]$',
+                              launcher.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         parser.error(str(error))
+    if len(versions) != 1:
+        parser.error("В Launcher.cs укажите одну версию сборки в формате X.Y.Z.0.")
+    executable = f"VI-FM-Studio-v{versions[0]}.exe"
 
     dist = PROJECT / "dist"
     dist.mkdir(exist_ok=True)
     icon = APP / "desktop" / "VI-FM-Studio.ico"
+    brand_mark = APP / "desktop" / "VI-FM-Brand.png"
     with tempfile.TemporaryDirectory(dir=dist, prefix=".vifm-build-") as directory:
         work = Path(directory)
         payload = work / "runtime.zip"
-        output = work / EXE
+        output = work / executable
         try:
             write_payload(payload, dependencies, ffmpeg, webview2_licenses)
         except FileNotFoundError as error:
@@ -170,17 +177,18 @@ def main():
              "/codepage:65001", "/utf8output", f"/out:{output}", f"/win32icon:{icon}",
              f"/resource:{payload},Vifm.Runtime",
              f"/resource:{icon},Vifm.Icon",
+             f"/resource:{brand_mark},Vifm.BrandMark.png",
              *(f"/resource:{file},{file.name}" for file in (*webview2_assemblies, webview2_loader)),
              *(f"/reference:{file}" for file in webview2_assemblies),
              "/reference:System.Drawing.dll", "/reference:System.Windows.Forms.dll",
              "/reference:System.IO.Compression.dll", "/reference:System.IO.Compression.FileSystem.dll",
              "/reference:System.Web.Extensions.dll",
-             str(APP / "desktop" / "Launcher.cs"), str(APP / "desktop" / "StudioWindow.cs")],
+             str(launcher), str(APP / "desktop" / "StudioWindow.cs")],
             env=dict(os.environ, TMP=str(work), TEMP=str(work)),
             check=True,
         )
-        output.replace(dist / EXE)
-    print(dist / EXE)
+        output.replace(dist / executable)
+    print(dist / executable)
 
 
 if __name__ == "__main__":
