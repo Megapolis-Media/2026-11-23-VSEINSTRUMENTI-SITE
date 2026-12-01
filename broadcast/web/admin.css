@@ -30,7 +30,7 @@ h1, h2, h3, p, figure { margin: 0; }
 .topbar { background: #071521ed; border-bottom: 1px solid #274056; }
 .topbar-inner { height: 65px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .brand { display: inline-flex; gap: 10px; align-items: center; font-weight: 850; font-size: 25px; letter-spacing: -.055em; }
-.brand-mark { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--red); box-shadow: inset 0 1px 0 #ffffff37, 0 4px 16px #a20d2140; }
+.brand-mark { display: block; flex-shrink: 0; border-radius: 10px; box-shadow: 0 4px 16px #a20d2140; }
 .brand-dot { color: #ff5b67; }
 .connection { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--muted); }
 .connection-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 12px #ffcd8b55; }

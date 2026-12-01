@@ -1,16 +1,18 @@
-"""Loopback HTTP server for the ВИ.FM broadcast controls and OBS displays."""
+"""Loopback controls and optional read-only LAN displays for ВИ.FM."""
 
 import argparse
 import base64
 import binascii
 import copy
 import errno
+import ipaddress
 import json
 import os
 import re
 import sys
 import threading
 import uuid
+from contextlib import ExitStack
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,6 +23,7 @@ import audio
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
+LOOPBACK = "127.0.0.1"
 MAX_PHOTO = 8 * 1024 * 1024
 MAX_REQUEST = 11 * 1024 * 1024
 PHOTO_NAME = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp)")
@@ -31,10 +34,13 @@ TYPES = {
     ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
     ".svg": "image/svg+xml",
 }
-PAGES = {"/": "index.html", **{
+DISPLAY_PAGES = {
     f"/display/{name}": "display.html" for name in ("captions", "nominees", "digits")
-}}
-ASSETS = {"admin.css", "admin.js", "display.css", "display.js", "studio.webp", "favicon.svg"}
+}
+PAGES = {"/": "index.html", **DISPLAY_PAGES}
+DISPLAY_ASSETS = {"display.css", "display.js", "favicon.svg"}
+ASSETS = DISPLAY_ASSETS | {"admin.css", "admin.js", "studio.webp"}
+DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence")
 
 
 class ActionError(ValueError):
@@ -115,11 +121,19 @@ class Studio:
         self.version += 1
         self.condition.notify_all()
 
-    def snapshot(self):
+    def snapshot(self, *, display_only=False):
         with self.condition:
-            return copy.deepcopy(dict(version=self.version, nominees=self.nominees,
-                                      preferredDevice=self.preferred_device, nominee=self.nominee,
-                                      digits=self.digits, round=self.round, caption=self.caption))
+            state = dict(version=self.version, nominee=self.nominee, digits=self.digits,
+                         round=self.round, caption=self.caption)
+            if display_only:
+                state["caption"] = {field: self.caption[field] for field in DISPLAY_CAPTION_FIELDS}
+            else:
+                state.update(nominees=self.nominees, preferredDevice=self.preferred_device)
+            return copy.deepcopy(state)
+
+    def is_active_photo(self, path):
+        with self.condition:
+            return self.nominee is not None and self.nominee["photo"] == path
 
     def list_devices(self, refresh=True):
         with self.device_lock:
@@ -308,9 +322,13 @@ class Studio:
 class StudioServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port, studio):
+    def __init__(self, port, studio, host=LOOPBACK, *, display_only=False):
         self.studio = studio
-        super().__init__(("127.0.0.1", port), Request)
+        self.display_only = display_only
+        if display_only and os.name == "nt":
+            # Ordinary listeners on Windows must not reuse a port held on this address.
+            self.allow_reuse_address = False
+        super().__init__((host, port), Request)
 
 
 class Request(BaseHTTPRequestHandler):
@@ -326,16 +344,23 @@ class Request(BaseHTTPRequestHandler):
             pass
 
     @property
-    def local_hosts(self):
-        port = self.server.server_port
-        return {f"127.0.0.1:{port}", f"localhost:{port}"}
+    def allowed_hosts(self):
+        host, port = self.server.server_address
+        if self.server.display_only:
+            return {f"{host}:{port}"}
+        return {f"{host}:{port}", f"localhost:{port}"}
 
     def allowed(self):
-        if self.headers.get("Host", "").lower() not in self.local_hosts:
+        if self.headers.get("Host", "").lower() not in self.allowed_hosts:
             self.close_connection = True
-            self.send_json({"error": "Сервер доступен по локальному адресу."}, HTTPStatus.FORBIDDEN)
+            self.send_json({"error": "Используйте адрес, указанный в приложении."}, HTTPStatus.FORBIDDEN)
             return False
         return True
+
+    def display_allowed(self, path):
+        if path in DISPLAY_PAGES or path.removeprefix("/") in DISPLAY_ASSETS or path == "/api/events":
+            return True
+        return path.startswith("/media/") and self.server.studio.is_active_photo(path)
 
     def headers_for(self, status, content_type, length=None):
         self.send_response(status)
@@ -370,6 +395,9 @@ class Request(BaseHTTPRequestHandler):
         if not self.allowed():
             return
         path = urlsplit(self.path).path
+        if self.server.display_only and not self.display_allowed(path):
+            self.send_json({"error": "Страница не найдена."}, HTTPStatus.NOT_FOUND)
+            return
         studio = self.server.studio
         try:
             if path in PAGES:
@@ -393,7 +421,10 @@ class Request(BaseHTTPRequestHandler):
         self.close_connection = True
         if not self.allowed():
             return
-        origins = {f"http://{host}" for host in self.local_hosts}
+        if self.server.display_only:
+            self.send_json({"error": "Управление доступно на компьютере студии."}, HTTPStatus.FORBIDDEN)
+            return
+        origins = {f"http://{host}" for host in self.allowed_hosts}
         origin = self.headers.get("Origin")
         if origin is not None and origin not in origins:
             self.send_json({"error": "Запрос отклонён."}, HTTPStatus.FORBIDDEN)
@@ -428,7 +459,9 @@ class Request(BaseHTTPRequestHandler):
                 studio.condition.wait_for(lambda: studio.closed or studio.version != last, timeout=7)
                 if studio.closed:
                     return
-                snapshot = studio.snapshot() if studio.version != last else None
+                snapshot = None
+                if studio.version != last:
+                    snapshot = studio.snapshot(display_only=self.server.display_only)
             if snapshot is None:
                 packet = b": keepalive\n\n"
             else:
@@ -439,9 +472,20 @@ class Request(BaseHTTPRequestHandler):
             self.wfile.flush()
 
 
+def display_address(value):
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("Выберите конкретный IPv4-адрес дисплеев.") from None
+    if int(address) < 2**24 or address.is_multicast or address.is_reserved:
+        raise argparse.ArgumentTypeError("Выберите конкретный IPv4-адрес дисплеев.")
+    return str(address)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--display-host", type=display_address, default=LOOPBACK)
     parser.add_argument("--data-dir", type=Path,
                         default=Path(os.environ.get("VIFM_DATA_DIR", ROOT.parent / "data" / "vifm")))
     parser.add_argument("--parent-pipe", action="store_true")
@@ -456,14 +500,28 @@ def main():
         if exc.errno not in (errno.EADDRINUSE, errno.EACCES, 10048, 10013) or args.port == 0:
             raise
         server = StudioServer(0, studio)
-    with server:
+    with server, ExitStack() as listeners:
+        if args.display_host != LOOPBACK:
+            try:
+                displays = listeners.enter_context(
+                    StudioServer(server.server_port, studio, args.display_host, display_only=True)
+                )
+            except OSError as exc:
+                raise SystemExit(
+                    f"Не удалось открыть дисплеи по адресу {args.display_host}:{server.server_port}. "
+                    "Проверьте сетевой адаптер или выберите другой порт."
+                ) from exc
+            thread = threading.Thread(target=displays.serve_forever, kwargs={"poll_interval": 0.15}, daemon=True)
+            thread.start()
+            listeners.callback(thread.join)
+            listeners.callback(displays.shutdown)
         if args.parent_pipe:
             def watch_parent():
                 sys.stdin.readline()
                 server.shutdown()
 
             threading.Thread(target=watch_parent, daemon=True).start()
-        print(f"READY http://127.0.0.1:{server.server_port}", flush=True)
+        print(f"READY http://{LOOPBACK}:{server.server_port}", flush=True)
         try:
             server.serve_forever(poll_interval=0.15)
         except KeyboardInterrupt:

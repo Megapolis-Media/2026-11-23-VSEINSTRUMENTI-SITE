@@ -1,9 +1,9 @@
 using System;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -31,13 +31,15 @@ internal static class Program
                 Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
                 Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
             }
-            int port = 8765;
+            int? preferredPort = null;
             foreach (string arg in args)
             {
                 if (arg == "--headless") continue;
+                int port;
                 if (!arg.StartsWith("--port=", StringComparison.Ordinal) ||
                     !Int32.TryParse(arg.Substring(7), out port) || port < 0 || port > 65535)
                     throw new ArgumentException("Поддерживаются параметры --headless и --port=0…65535.");
+                preferredPort = port;
             }
 
             string folder = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
@@ -63,26 +65,17 @@ internal static class Program
 
                 try
                 {
-                    using (var server = new LocalServer(port, data))
+                    if (headless)
                     {
-                        if (headless)
+                        using (var server = new LocalServer(preferredPort ?? 8765, data, "127.0.0.1"))
                         {
                             Console.WriteLine("READY " + server.Start());
                             Console.Out.Flush();
                             return server.WaitHeadless();
                         }
-
-                        Application.EnableVisualStyles();
-                        Application.SetCompatibleTextRenderingDefault(false);
-                        using (var form = new Launcher(server))
-                        {
-                            var handle = form.Handle;
-                            var wait = ThreadPool.RegisterWaitForSingleObject(reveal,
-                                delegate { form.RevealFromOtherInstance(); }, null, -1, false);
-                            try { Application.Run(form); }
-                            finally { wait.Unregister(null); }
-                        }
                     }
+                    AppDomain.CurrentDomain.AssemblyResolve += LoadWebViewAssembly;
+                    RunLauncher(data, preferredPort, reveal);
                 }
                 finally { mutex.ReleaseMutex(); }
             }
@@ -95,206 +88,33 @@ internal static class Program
             return 1;
         }
     }
-}
 
-internal sealed class Launcher : Form
-{
-    private static readonly Color Canvas = Color.FromArgb(10, 25, 39);
-    private static readonly Color Surface = Color.FromArgb(24, 49, 69);
-    private static readonly Color Muted = Color.FromArgb(177, 200, 217);
-    private static readonly Color Red = Color.FromArgb(212, 26, 34);
-
-    private readonly LocalServer server;
-    private readonly NotifyIcon tray;
-    private readonly ContextMenuStrip menu;
-    private readonly System.Windows.Forms.Timer monitor;
-    private readonly Label status;
-    private readonly Label address;
-    private readonly Button admin;
-    private readonly Button[] outputs;
-    private readonly ToolStripMenuItem trayAdmin;
-    private Task startup;
-    private string baseUrl;
-    private bool closing;
-    private bool exiting;
-
-    public Launcher(LocalServer server)
+    private static Assembly LoadWebViewAssembly(object sender, ResolveEventArgs args)
     {
-        this.server = server;
-        Text = "ВИ.FM Студия";
-        Icon = SystemIcons.Application;
-        Font = new Font("Segoe UI", 10);
-        ClientSize = new Size(432, 330);
-        MinimumSize = new Size(420, 345);
-        StartPosition = FormStartPosition.CenterScreen;
-        AutoScaleMode = AutoScaleMode.Dpi;
-        BackColor = Canvas;
-        ForeColor = Color.White;
-
-        var layout = new TableLayoutPanel
+        string name = new AssemblyName(args.Name).Name;
+        if (name != "Microsoft.Web.WebView2.Core" && name != "Microsoft.Web.WebView2.WinForms") return null;
+        using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream(name + ".dll"))
+        using (var bytes = new MemoryStream())
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(22, 16, 22, 14),
-            GrowStyle = TableLayoutPanelGrowStyle.AddRows
-        };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        Controls.Add(layout);
-
-        AddRow(layout, new Label
-        {
-            Text = "ВИ.FM Студия", Dock = DockStyle.Fill,
-            Font = new Font(Font.FontFamily, 23, FontStyle.Bold)
-        }, 42);
-        status = new Label { Text = "Запускаем локальный сервер…", Dock = DockStyle.Fill, ForeColor = Muted, AutoEllipsis = true };
-        AddRow(layout, status, 26);
-        address = new Label { Dock = DockStyle.Fill, ForeColor = Muted, AutoEllipsis = true };
-        AddRow(layout, address, 25);
-        admin = MakeButton("Открыть панель управления", delegate { OpenPage("/"); }, true);
-        AddRow(layout, admin, 52);
-
-        var displayRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Margin = Padding.Empty };
-        for (int i = 0; i < 3; i++)
-            displayRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / 3F));
-        outputs = new[] {
-            MakeButton("Субтитры", delegate { OpenPage("/display/captions"); }),
-            MakeButton("Номинации", delegate { OpenPage("/display/nominees"); }),
-            MakeButton("Цифры", delegate { OpenPage("/display/digits"); })
-        };
-        for (int i = 0; i < outputs.Length; i++)
-            displayRow.Controls.Add(outputs[i], i, 0);
-        AddRow(layout, displayRow, 48);
-
-        var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-        var exit = MakeButton("Завершить работу", ExitStudio);
-        exit.Dock = DockStyle.None;
-        exit.AutoSize = true;
-        exit.Height = 36;
-        footer.Controls.Add(exit);
-        AddRow(layout, footer, 48);
-
-        menu = new ContextMenuStrip();
-        menu.Items.Add("Показать окно", null, delegate { Reveal(); });
-        trayAdmin = (ToolStripMenuItem)menu.Items.Add("Открыть панель управления", null, delegate { OpenPage("/"); });
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Завершить работу", null, delegate { ExitStudio(); });
-        tray = new NotifyIcon { Text = Text, Icon = Icon, ContextMenuStrip = menu, Visible = true };
-        tray.DoubleClick += delegate { Reveal(); };
-
-        monitor = new System.Windows.Forms.Timer { Interval = 750 };
-        monitor.Tick += delegate
-        {
-            if (!server.Running && !closing)
-            {
-                monitor.Stop();
-                SetOffline(server.Error ?? "Сервер остановился. Откройте приложение снова.");
-            }
-        };
-        SetLinksEnabled(false);
-        Shown += delegate { startup = StartAsync(); };
-        FormClosing += delegate(object sender, FormClosingEventArgs args)
-        {
-            if (!exiting && args.CloseReason == CloseReason.UserClosing)
-            {
-                args.Cancel = true;
-                if (!closing) Hide();
-            }
-        };
-    }
-
-    private static void AddRow(TableLayoutPanel layout, Control control, int height)
-    {
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
-        layout.Controls.Add(control, 0, layout.RowStyles.Count - 1);
-    }
-
-    private static Button MakeButton(string title, Action action, bool primary = false)
-    {
-        var button = new Button
-        {
-            Text = title, Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat,
-            BackColor = primary ? Red : Surface, ForeColor = Color.White,
-            Margin = new Padding(0, 3, 5, 6), Cursor = Cursors.Hand
-        };
-        button.FlatAppearance.BorderSize = 0;
-        button.Click += delegate { action(); };
-        return button;
-    }
-
-    private async Task StartAsync()
-    {
-        try
-        {
-            string url = await Task.Run((Func<string>)server.Start);
-            if (closing || IsDisposed) return;
-            baseUrl = url;
-            status.Text = "Сервер готов";
-            address.Text = baseUrl;
-            SetLinksEnabled(true);
-            monitor.Start();
-        }
-        catch (Exception error)
-        {
-            if (!closing && !IsDisposed) SetOffline(error.Message);
+            if (source == null) return null;
+            source.CopyTo(bytes);
+            return Assembly.Load(bytes.ToArray());
         }
     }
 
-    private void SetLinksEnabled(bool enabled)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RunLauncher(string data, int? preferredPort, EventWaitHandle reveal)
     {
-        admin.Enabled = enabled;
-        trayAdmin.Enabled = enabled;
-        foreach (var button in outputs) button.Enabled = enabled;
-    }
-
-    private void SetOffline(string message)
-    {
-        baseUrl = null;
-        address.Text = "";
-        status.Text = message;
-        SetLinksEnabled(false);
-    }
-
-    private void OpenPage(string route)
-    {
-        if (baseUrl == null) return;
-        try { Process.Start(new ProcessStartInfo(baseUrl + route) { UseShellExecute = true }); }
-        catch (Exception error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
-    }
-
-    private void Reveal()
-    {
-        if (closing || IsDisposed) return;
-        Show();
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        Activate();
-    }
-
-    public void RevealFromOtherInstance()
-    {
-        try { BeginInvoke((Action)Reveal); }
-        catch (InvalidOperationException) { }
-    }
-
-    private async void ExitStudio()
-    {
-        if (closing) return;
-        closing = true;
-        monitor.Stop();
-        SetOffline("Останавливаем сервер…");
-        if (startup != null) await startup;
-        await Task.Run((Action)server.Dispose);
-        exiting = true;
-        Close();
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        using (var form = new Launcher(data, preferredPort))
         {
-            monitor.Dispose();
-            tray.Visible = false;
-            tray.Dispose();
-            menu.Dispose();
+            var handle = form.Handle;
+            var wait = ThreadPool.RegisterWaitForSingleObject(reveal,
+                delegate { form.RevealFromOtherInstance(); }, null, -1, false);
+            try { Application.Run(form); }
+            finally { wait.Unregister(null); }
         }
-        base.Dispose(disposing);
     }
 }
 
@@ -303,6 +123,7 @@ internal sealed class LocalServer : IDisposable
     private const string RuntimePrefix = "Vifm-runtime-";
     private readonly int port;
     private readonly string data;
+    private readonly string displayHost;
     private readonly object lifecycle = new object();
     private Process child;
     private SafeFileHandle job;
@@ -319,10 +140,11 @@ internal sealed class LocalServer : IDisposable
         }
     }
 
-    public LocalServer(int port, string data)
+    public LocalServer(int port, string data, string displayHost)
     {
         this.port = port;
         this.data = data;
+        this.displayHost = displayHost;
     }
 
     public string Start()
@@ -343,7 +165,7 @@ internal sealed class LocalServer : IDisposable
                 }
 
                 var info = new ProcessStartInfo(Path.Combine(runtime, "python.exe"),
-                    "-B -u -X utf8 server.py --parent-pipe --port " + port)
+                    "-B -u -X utf8 server.py --parent-pipe --port " + port + " --display-host " + displayHost)
                 {
                     WorkingDirectory = runtime,
                     CreateNoWindow = true,

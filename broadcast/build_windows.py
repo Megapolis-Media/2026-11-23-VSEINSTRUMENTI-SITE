@@ -15,6 +15,7 @@ APP = Path(__file__).resolve().parent
 PROJECT = APP.parent
 MODEL = "vosk-model-small-ru-0.22"
 EXE = "VI-FM-Studio.exe"
+WEBVIEW2_ASSEMBLIES = ("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll")
 VOSK_DLLS = ("libvosk.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll")
 PYTHON_EXTENSIONS = ("_ctypes.pyd", "_socket.pyd", "libffi-8.dll", "select.pyd",
                      "unicodedata.pyd", "zlib1.dll")
@@ -43,7 +44,26 @@ def asset_files(folder):
             yield source
 
 
-def write_payload(destination, dependencies, ffmpeg):
+def webview2_files(sdk):
+    assemblies = tuple(sdk / "lib" / "net462" / name for name in WEBVIEW2_ASSEMBLIES)
+    loader = sdk / "runtimes" / "win-x64" / "native" / "WebView2Loader.dll"
+    licenses = (sdk / "LICENSE.txt", sdk / "NOTICE.txt")
+    missing = [str(file.relative_to(sdk)) for file in (*assemblies, loader, *licenses)
+               if not file.is_file()]
+    if missing:
+        raise FileNotFoundError("Распакуйте пакет Microsoft.Web.WebView2 в --webview2-sdk. "
+                                "Отсутствуют: " + ", ".join(missing))
+    with loader.open("rb") as image:
+        header = image.read(64)
+        if len(header) != 64 or header[:2] != b"MZ":
+            raise ValueError("WebView2Loader.dll не является Windows DLL.")
+        image.seek(struct.unpack_from("<I", header, 60)[0])
+        if image.read(4) != b"PE\0\0" or image.read(2) != struct.pack("<H", 0x8664):
+            raise ValueError("Для сборки требуется WebView2Loader.dll для Windows x64.")
+    return assemblies, loader, licenses
+
+
+def write_payload(destination, dependencies, ffmpeg, webview2_licenses):
     python_home = Path(sys.base_prefix)
     python_version = f"python{sys.version_info.major}{sys.version_info.minor}"
     stdlib = destination.with_name(python_version + ".zip")
@@ -74,6 +94,8 @@ def write_payload(destination, dependencies, ffmpeg):
             bundle.write(vosk / name, "native/vosk/" + name)
         bundle.write(ffmpeg, "ffmpeg.exe")
 
+        for license_file in webview2_licenses:
+            bundle.write(license_file, "licenses/WebView2-" + license_file.name)
         bundle.write(python_home / "LICENSE.txt", "licenses/Python.txt")
         bundle.write(dependencies / "licenses" / "Apache-2.0.txt", "licenses/Apache-2.0.txt")
         ffmpeg_license = next(
@@ -110,6 +132,8 @@ def main():
                         help="Folder containing the Vosk model, DLLs and license")
     parser.add_argument("--ffmpeg", type=Path, default=shutil.which("ffmpeg"),
                         help="Windows FFmpeg executable with DirectShow and a license file")
+    parser.add_argument("--webview2-sdk", type=Path, default=PROJECT / "dependencies" / "webview2",
+                        help="Folder containing the extracted Microsoft.Web.WebView2 SDK")
     arguments = parser.parse_args()
     if os.name != "nt" or sys.version_info[:2] != (3, 13) or struct.calcsize("P") != 8:
         parser.error("Для сборки нужен CPython 3.13 x64 на Windows.")
@@ -123,23 +147,35 @@ def main():
     if not compiler.is_file():
         parser.error("Для сборки нужен компилятор C# из .NET Framework 4.")
 
+    try:
+        webview2_assemblies, webview2_loader, webview2_licenses = webview2_files(
+            arguments.webview2_sdk.resolve()
+        )
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
     dist = PROJECT / "dist"
     dist.mkdir(exist_ok=True)
+    icon = APP / "desktop" / "VI-FM-Studio.ico"
     with tempfile.TemporaryDirectory(dir=dist, prefix=".vifm-build-") as directory:
         work = Path(directory)
         payload = work / "runtime.zip"
         output = work / EXE
         try:
-            write_payload(payload, dependencies, ffmpeg)
+            write_payload(payload, dependencies, ffmpeg, webview2_licenses)
         except FileNotFoundError as error:
             parser.error(str(error))
         subprocess.run(
             [str(compiler), "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
-             "/codepage:65001", "/utf8output", f"/out:{output}",
+             "/codepage:65001", "/utf8output", f"/out:{output}", f"/win32icon:{icon}",
              f"/resource:{payload},Vifm.Runtime",
+             f"/resource:{icon},Vifm.Icon",
+             *(f"/resource:{file},{file.name}" for file in (*webview2_assemblies, webview2_loader)),
+             *(f"/reference:{file}" for file in webview2_assemblies),
              "/reference:System.Drawing.dll", "/reference:System.Windows.Forms.dll",
              "/reference:System.IO.Compression.dll", "/reference:System.IO.Compression.FileSystem.dll",
-             str(APP / "desktop" / "Launcher.cs")],
+             "/reference:System.Web.Extensions.dll",
+             str(APP / "desktop" / "Launcher.cs"), str(APP / "desktop" / "StudioWindow.cs")],
             env=dict(os.environ, TMP=str(work), TEMP=str(work)),
             check=True,
         )

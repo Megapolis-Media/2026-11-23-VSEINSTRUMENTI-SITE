@@ -301,7 +301,7 @@ events.onerror = () => setConnection(false);
 for (const frame of previews) frame.addEventListener("load", () => publishPreview(frame));
 for (const link of document.querySelectorAll('a[href^="/display/"]')) {
   link.addEventListener("click", (event) => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (window.chrome?.webview || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const display = window.open(link.href, `vifm-${link.pathname.split("/").at(-1)}${link.search ? "-demo" : ""}`,
       "popup,width=1280,height=720");
     if (display) {
