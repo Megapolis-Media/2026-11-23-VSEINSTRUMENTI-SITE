@@ -454,7 +454,6 @@ internal sealed class Launcher : Form
     private void Reveal()
     {
         if (closing || IsDisposed) return;
-        ShowInTaskbar = true;
         Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
@@ -487,11 +486,8 @@ internal sealed class Launcher : Form
         if (!exiting && args.CloseReason == CloseReason.UserClosing)
         {
             args.Cancel = true;
-            if (!closing)
-            {
-                ShowInTaskbar = false;
-                Hide();
-            }
+            if (!closing) Hide();
+            return;
         }
         base.OnFormClosing(args);
     }
