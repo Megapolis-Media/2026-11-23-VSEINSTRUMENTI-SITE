@@ -1,0 +1,151 @@
+"""Build the portable Windows x64 launcher and its offline server runtime."""
+
+import argparse
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+
+APP = Path(__file__).resolve().parent
+PROJECT = APP.parent
+MODEL = "vosk-model-small-ru-0.22"
+EXE = "VI-FM-Studio.exe"
+VOSK_DLLS = ("libvosk.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll")
+PYTHON_EXTENSIONS = ("_ctypes.pyd", "_socket.pyd", "libffi-8.dll", "select.pyd",
+                     "unicodedata.pyd", "zlib1.dll")
+STDLIB_EXCLUDES = {"__pycache__", "ensurepip", "idlelib", "site-packages", "test",
+                   "tests", "tkinter", "turtledemo", "venv"}
+WEB_EXTENSIONS = {".avif", ".css", ".gif", ".html", ".ico", ".jpeg", ".jpg",
+                  ".js", ".json", ".mjs", ".png", ".svg", ".txt", ".webp", ".woff", ".woff2"}
+
+
+def write_stdlib(destination, library_dir):
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for directory, folders, filenames in os.walk(library_dir):
+            folders[:] = sorted(name for name in folders if name not in STDLIB_EXCLUDES)
+            for name in sorted(filenames):
+                source = Path(directory) / name
+                if source.suffix == ".py":
+                    bundle.write(source, source.relative_to(library_dir))
+
+
+def asset_files(folder):
+    for source in sorted(folder.rglob("*")):
+        relative = source.relative_to(folder)
+        if any(part.startswith(".") for part in relative.parts) or source.is_symlink():
+            continue
+        if source.is_file() and source.suffix.lower() in WEB_EXTENSIONS:
+            yield source
+
+
+def write_payload(destination, dependencies, ffmpeg):
+    python_home = Path(sys.base_prefix)
+    python_version = f"python{sys.version_info.major}{sys.version_info.minor}"
+    stdlib = destination.with_name(python_version + ".zip")
+    write_stdlib(stdlib, python_home / "Lib")
+    vosk = dependencies / "native" / "vosk"
+    if not (vosk / "libvosk.dll").is_file():
+        vosk = dependencies / ".venv" / "Lib" / "site-packages" / "vosk"
+    model = dependencies / MODEL
+
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as bundle:
+        bundle.write(stdlib, stdlib.name, compress_type=zipfile.ZIP_STORED)
+        bundle.writestr(python_version + "._pth", f"{stdlib.name}\nDLLs\n.\n")
+        for name in ("python.exe", "python3.dll", python_version + ".dll",
+                     "vcruntime140.dll", "vcruntime140_1.dll"):
+            bundle.write(python_home / name, name)
+        for name in PYTHON_EXTENSIONS:
+            bundle.write(python_home / "DLLs" / name, "DLLs/" + name)
+
+        for name in ("server.py", "audio.py", "README.md"):
+            bundle.write(APP / name, name)
+        for source in asset_files(APP / "web"):
+            bundle.write(source, source.relative_to(APP))
+
+        for source in sorted(model.rglob("*")):
+            if source.is_file():
+                bundle.write(source, source.relative_to(dependencies))
+        for name in VOSK_DLLS:
+            bundle.write(vosk / name, "native/vosk/" + name)
+        bundle.write(ffmpeg, "ffmpeg.exe")
+
+        bundle.write(python_home / "LICENSE.txt", "licenses/Python.txt")
+        bundle.write(dependencies / "licenses" / "Apache-2.0.txt", "licenses/Apache-2.0.txt")
+        ffmpeg_license = next(
+            (parent / name for parent in (ffmpeg.parent, ffmpeg.parent.parent)
+             for name in ("LICENSE", "LICENSE.txt", "COPYING.LGPLv2.1", "COPYING.GPLv3")
+             if (parent / name).is_file()),
+            None,
+        )
+        if ffmpeg_license is None:
+            raise FileNotFoundError("Не найден файл лицензии рядом с дистрибутивом FFmpeg.")
+        bundle.write(ffmpeg_license, "licenses/FFmpeg-LICENSE.txt")
+        for name in ("README.txt", "HOW-TO-BUILD.txt"):
+            notice = ffmpeg_license.parent / name
+            if notice.is_file():
+                bundle.write(notice, "licenses/FFmpeg-" + name)
+        python_release = ".".join(str(part) for part in sys.version_info[:3])
+        bundle.writestr(
+            "licenses/THIRD_PARTY.txt",
+            f"CPython {python_release}: https://github.com/python/cpython/tree/v{python_release}\n"
+            "Vosk 0.3.45: https://github.com/alphacep/vosk-api/tree/v0.3.45\n"
+            "Vosk Russian model: https://alphacephei.com/vosk/models\n"
+            "FFmpeg runs as a separate process: https://ffmpeg.org/legal.html\n"
+            "MinGW-w64 runtime from Vosk: https://github.com/mingw-w64/mingw-w64\n"
+            "GCC Runtime Library Exception: https://www.gnu.org/licenses/gcc-exception-3.1.html\n",
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    default_dependencies = PROJECT / "dependencies"
+    if not default_dependencies.is_dir():
+        default_dependencies = PROJECT.parent / "Transcript"
+    parser.add_argument("--dependencies-dir", "--transcript-dir", type=Path, default=default_dependencies,
+                        help="Folder containing the Vosk model, DLLs and license")
+    parser.add_argument("--ffmpeg", type=Path, default=shutil.which("ffmpeg"),
+                        help="Windows FFmpeg executable with DirectShow and a license file")
+    arguments = parser.parse_args()
+    if os.name != "nt" or sys.version_info[:2] != (3, 13) or struct.calcsize("P") != 8:
+        parser.error("Для сборки нужен CPython 3.13 x64 на Windows.")
+    if not arguments.ffmpeg or not Path(arguments.ffmpeg).is_file():
+        parser.error("Укажите FFmpeg с поддержкой DirectShow через --ffmpeg.")
+    dependencies = arguments.dependencies_dir.resolve()
+    ffmpeg = Path(arguments.ffmpeg).resolve()
+    if not (dependencies / MODEL / "am" / "final.mdl").is_file():
+        parser.error("Модель Vosk не найдена. Укажите папку ресурсов через --dependencies-dir.")
+    compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
+    if not compiler.is_file():
+        parser.error("Для сборки нужен компилятор C# из .NET Framework 4.")
+
+    dist = PROJECT / "dist"
+    dist.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dist, prefix=".vifm-build-") as directory:
+        work = Path(directory)
+        payload = work / "runtime.zip"
+        output = work / EXE
+        try:
+            write_payload(payload, dependencies, ffmpeg)
+        except FileNotFoundError as error:
+            parser.error(str(error))
+        subprocess.run(
+            [str(compiler), "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
+             "/codepage:65001", "/utf8output", f"/out:{output}",
+             f"/resource:{payload},Vifm.Runtime",
+             "/reference:System.Drawing.dll", "/reference:System.Windows.Forms.dll",
+             "/reference:System.IO.Compression.dll", "/reference:System.IO.Compression.FileSystem.dll",
+             str(APP / "desktop" / "Launcher.cs")],
+            env=dict(os.environ, TMP=str(work), TEMP=str(work)),
+            check=True,
+        )
+        output.replace(dist / EXE)
+    print(dist / EXE)
+
+
+if __name__ == "__main__":
+    main()

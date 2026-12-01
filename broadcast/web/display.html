@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ВИ.FM · Эфир</title>
+  <link rel="stylesheet" href="/display.css">
+  <script src="/display.js" defer></script>
+</head>
+<body>
+  <main class="stage" id="stage"></main>
+
+  <template id="caption-template">
+    <section class="caption" aria-label="Субтитры" hidden>
+      <span class="caption__brand" aria-hidden="true">ВИ.FM</span>
+      <div class="caption__viewport">
+        <div class="caption__track"></div>
+        <div class="caption__static"></div>
+      </div>
+    </section>
+  </template>
+
+  <template id="nominee-template">
+    <article class="nominee">
+      <div class="nominee__copy">
+        <p class="nominee__category"></p>
+        <h1 class="nominee__name"></h1>
+        <p class="nominee__role"></p>
+      </div>
+      <img class="nominee__photo" alt="">
+      <dl class="nominee__details"></dl>
+    </article>
+  </template>
+
+  <template id="digits-template">
+    <ol class="balls" aria-label="Цифры розыгрыша" hidden>
+      <li class="balls__slot"></li>
+      <li class="balls__slot"></li>
+      <li class="balls__slot"></li>
+    </ol>
+  </template>
+</body>
+</html>

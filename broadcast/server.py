@@ -1,0 +1,476 @@
+"""Loopback HTTP server for the ВИ.FM broadcast controls and OBS displays."""
+
+import argparse
+import base64
+import binascii
+import copy
+import errno
+import json
+import os
+import re
+import sys
+import threading
+import uuid
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import audio
+
+
+ROOT = Path(__file__).resolve().parent
+WEB = ROOT / "web"
+MAX_PHOTO = 8 * 1024 * 1024
+MAX_REQUEST = 11 * 1024 * 1024
+PHOTO_NAME = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp)")
+TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+PAGES = {"/": "index.html", **{
+    f"/display/{name}": "display.html" for name in ("captions", "nominees", "digits")
+}}
+ASSETS = {"admin.css", "admin.js", "display.css", "display.js", "studio.webp", "favicon.svg"}
+
+
+class ActionError(ValueError):
+    def __init__(self, message, status=HTTPStatus.BAD_REQUEST):
+        super().__init__(message)
+        self.status = status
+
+
+def field(value, name, limit, required=False):
+    if not isinstance(value, str) or len(value.strip()) > limit:
+        raise ActionError(f"Поле «{name}» должно содержать до {limit} символов.")
+    value = value.strip()
+    if required and not value:
+        raise ActionError(f"Заполните поле «{name}».")
+    return value
+
+
+def photo_bytes(value):
+    if not isinstance(value, str):
+        raise ActionError("Выберите фото в формате JPG, PNG или WebP.")
+    try:
+        data = base64.b64decode(value, validate=True)
+    except (ValueError, binascii.Error):
+        raise ActionError("Не удалось прочитать фото.") from None
+    if len(data) > MAX_PHOTO:
+        raise ActionError("Размер фото должен быть до 8 МБ.")
+    if data.startswith(b"\xff\xd8\xff"):
+        return data, "jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return data, "png"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return data, "webp"
+    raise ActionError("Выберите фото в формате JPG, PNG или WebP.")
+
+
+def atomic_write(path, data):
+    temp = path.with_suffix(".tmp")
+    try:
+        temp.write_bytes(data)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+class Studio:
+    def __init__(self, directory):
+        self.catalog_path = directory / "studio.json"
+        self.media = directory / "photos"
+        self.media.mkdir(parents=True, exist_ok=True)
+        try:
+            catalog = json.loads(self.catalog_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            catalog = {}
+        self.nominees = catalog.get("nominees", [])
+        self.preferred_device = catalog.get("device", "")
+        self.condition = threading.Condition()
+        self.device_lock = threading.Lock()
+        self.devices = []
+        self.version = 0
+        self.nominee = None
+        self.digits = []
+        self.round = 0
+        self.caption = dict(status="idle", visible=True, text="", partial="", sequence=0,
+                            error="", device="", level=0)
+        self.worker = None
+        self.stop_event = None
+        self.closed = False
+
+    def persist(self, nominees, device):
+        data = json.dumps({"nominees": nominees, "device": device},
+                          ensure_ascii=False, indent=2).encode("utf-8")
+        try:
+            atomic_write(self.catalog_path, data)
+        except OSError as exc:
+            raise ActionError("Не удалось сохранить данные студии.", HTTPStatus.INTERNAL_SERVER_ERROR) from exc
+
+    def changed(self):
+        self.version += 1
+        self.condition.notify_all()
+
+    def snapshot(self):
+        with self.condition:
+            return copy.deepcopy(dict(version=self.version, nominees=self.nominees,
+                                      preferredDevice=self.preferred_device, nominee=self.nominee,
+                                      digits=self.digits, round=self.round, caption=self.caption))
+
+    def list_devices(self, refresh=True):
+        with self.device_lock:
+            with self.condition:
+                if self.worker or not refresh:
+                    return self.devices
+            try:
+                devices = audio.list_devices()
+            except (OSError, RuntimeError) as exc:
+                raise ActionError(str(exc), HTTPStatus.SERVICE_UNAVAILABLE) from exc
+            with self.condition:
+                self.devices = devices
+            return devices
+
+    def find_nominee(self, id_):
+        for nominee in self.nominees:
+            if nominee["id"] == id_:
+                return nominee
+        raise ActionError("Карточка не найдена.", HTTPStatus.NOT_FOUND)
+
+    def clean_photo(self, url):
+        if not url or (self.nominee and self.nominee["photo"] == url):
+            return
+        if any(nominee["photo"] == url for nominee in self.nominees):
+            return
+        name = url.removeprefix("/media/")
+        if PHOTO_NAME.fullmatch(name):
+            try:
+                (self.media / name).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def save_nominee(self, form):
+        id_ = form.get("id")
+        existing = self.find_nominee(id_) if id_ else None
+        details = form.get("details", [])
+        if not isinstance(details, list) or len(details) > 8:
+            raise ActionError("В карточке может быть до восьми дополнительных строк.")
+        values = []
+        for detail in details:
+            if not isinstance(detail, dict):
+                raise ActionError("Проверьте дополнительные строки карточки.")
+            label = field(detail.get("label", ""), "Название строки", 60)
+            content = field(detail.get("text", ""), "Подпись", 180)
+            if label or content:
+                values.append({"label": label, "text": content})
+        nominee = dict(id=existing["id"] if existing else uuid.uuid4().hex,
+                       name=field(form.get("name", ""), "Имя и фамилия", 90, required=True),
+                       category=field(form.get("category", ""), "Номинация", 85, required=True),
+                       role=field(form.get("role", ""), "Должность", 120),
+                       details=values, photo=existing["photo"] if existing else "")
+        upload = form.get("photoData")
+        uploaded = None
+        if upload:
+            raw, extension = photo_bytes(upload)
+            uploaded = self.media / f"{uuid.uuid4().hex}.{extension}"
+            try:
+                atomic_write(uploaded, raw)
+            except OSError as exc:
+                raise ActionError("Не удалось сохранить фото.", HTTPStatus.INTERNAL_SERVER_ERROR) from exc
+            nominee["photo"] = f"/media/{uploaded.name}"
+        elif form.get("removePhoto") is True:
+            nominee["photo"] = ""
+
+        updated = [nominee if item["id"] == nominee["id"] else item for item in self.nominees]
+        if not existing:
+            updated.append(nominee)
+        try:
+            self.persist(updated, self.preferred_device)
+        except ActionError:
+            if uploaded:
+                self.clean_photo(nominee["photo"])
+            raise
+        self.nominees = updated
+        if existing and existing["photo"] != nominee["photo"]:
+            self.clean_photo(existing["photo"])
+        return nominee["id"]
+
+    def start_capture(self, device):
+        if self.worker:
+            raise ActionError("Захват уже запущен.", HTTPStatus.CONFLICT)
+        if not isinstance(device, str) or not any(item["id"] == device for item in self.devices):
+            raise ActionError("Выберите доступный аудиовход.")
+        if self.preferred_device != device:
+            self.persist(self.nominees, device)
+            self.preferred_device = device
+        self.stop_event = threading.Event()
+        self.caption.update(status="starting", device=device, text="", partial="", error="", level=0)
+        self.worker = threading.Thread(target=self.capture, args=(device, self.stop_event), daemon=True)
+        self.worker.start()
+
+    def stop_capture(self):
+        if self.worker:
+            self.caption.update(status="stopping", level=0)
+            self.stop_event.set()
+
+    def capture(self, device, stop):
+        error = ""
+
+        def emit(event, value):
+            with self.condition:
+                if event == "final":
+                    if value:
+                        self.caption.update(text=value, sequence=self.caption["sequence"] + 1)
+                    self.caption["partial"] = ""
+                elif stop.is_set():
+                    return
+                elif event == "listening":
+                    self.caption["status"] = "listening"
+                elif event == "partial" and self.caption["partial"] != value:
+                    self.caption["partial"] = value
+                elif event == "level" and self.caption["level"] != value:
+                    self.caption["level"] = value
+                else:
+                    return
+                self.changed()
+
+        try:
+            audio.recognize(device, stop, emit)
+        except (OSError, RuntimeError) as exc:
+            error = str(exc)
+        except Exception as exc:
+            print(f"Audio capture error: {exc!r}", file=sys.stderr, flush=True)
+            error = "Не удалось выполнить распознавание. Проверьте аудиовход."
+        finally:
+            with self.condition:
+                self.worker = None
+                self.caption.update(status="error" if error else "idle", error=error, partial="", level=0)
+                self.changed()
+
+    def action(self, form):
+        with self.condition:
+            if self.closed:
+                raise ActionError("Студия завершает работу.", HTTPStatus.SERVICE_UNAVAILABLE)
+            command = form.get("action")
+            saved = None
+            if command == "caption.start":
+                self.start_capture(form.get("device"))
+            elif command == "caption.stop":
+                self.stop_capture()
+            elif command == "caption.toggle":
+                self.caption["visible"] = not self.caption["visible"]
+            elif command == "nominee.save":
+                saved = self.save_nominee(form)
+            elif command in ("nominee.show", "nominee.hide", "nominee.delete"):
+                previous = self.nominee
+                if command == "nominee.show":
+                    self.nominee = self.find_nominee(form.get("id"))
+                elif command == "nominee.hide":
+                    self.nominee = None
+                else:
+                    nominee = self.find_nominee(form.get("id"))
+                    updated = [item for item in self.nominees if item is not nominee]
+                    self.persist(updated, self.preferred_device)
+                    self.nominees = updated
+                    if previous and previous["id"] == nominee["id"]:
+                        self.nominee = None
+                    self.clean_photo(nominee["photo"])
+                if previous and previous is not self.nominee:
+                    self.clean_photo(previous["photo"])
+            elif command == "digit.add":
+                digit = form.get("digit")
+                if type(digit) is not int or not 0 <= digit <= 9:
+                    raise ActionError("Введите цифру от 0 до 9.")
+                if len(self.digits) == 3:
+                    raise ActionError("Все три цифры уже в эфире. Очистите пул.", HTTPStatus.CONFLICT)
+                self.digits.append(digit)
+            elif command == "digit.clear":
+                self.digits.clear()
+                self.round += 1
+            else:
+                raise ActionError("Действие не найдено.", HTTPStatus.NOT_FOUND)
+            self.changed()
+            return {"state": self.snapshot(), "savedId": saved}
+
+    def close(self):
+        with self.condition:
+            self.closed = True
+            self.stop_capture()
+            worker = self.worker
+            self.condition.notify_all()
+        if worker:
+            worker.join(timeout=6)
+
+
+class StudioServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port, studio):
+        self.studio = studio
+        super().__init__(("127.0.0.1", port), Request)
+
+
+class Request(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionError, TimeoutError):
+            pass
+
+    @property
+    def local_hosts(self):
+        port = self.server.server_port
+        return {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    def allowed(self):
+        if self.headers.get("Host", "").lower() not in self.local_hosts:
+            self.close_connection = True
+            self.send_json({"error": "Сервер доступен по локальному адресу."}, HTTPStatus.FORBIDDEN)
+            return False
+        return True
+
+    def headers_for(self, status, content_type, length=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; img-src 'self' blob: data:; object-src 'none'; "
+                         "base-uri 'none'; frame-ancestors 'self'; form-action 'self'")
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        else:
+            self.send_header("Connection", "close")
+        self.end_headers()
+
+    def send_json(self, value, status=HTTPStatus.OK):
+        body = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.headers_for(status, "application/json; charset=utf-8", len(body))
+        self.wfile.write(body)
+
+    def file(self, path):
+        try:
+            body = path.read_bytes()
+        except (FileNotFoundError, IsADirectoryError):
+            self.send_json({"error": "Файл не найден."}, HTTPStatus.NOT_FOUND)
+            return
+        self.headers_for(HTTPStatus.OK, TYPES[path.suffix], len(body))
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if not self.allowed():
+            return
+        path = urlsplit(self.path).path
+        studio = self.server.studio
+        try:
+            if path in PAGES:
+                self.file(WEB / PAGES[path])
+            elif path.removeprefix("/") in ASSETS:
+                self.file(WEB / path[1:])
+            elif path.startswith("/media/") and PHOTO_NAME.fullmatch(path[7:]):
+                self.file(studio.media / path[7:])
+            elif path == "/api/state":
+                self.send_json(studio.snapshot())
+            elif path == "/api/devices":
+                self.send_json({"devices": studio.list_devices()})
+            elif path == "/api/events":
+                self.events()
+            else:
+                self.send_json({"error": "Страница не найдена."}, HTTPStatus.NOT_FOUND)
+        except ActionError as exc:
+            self.send_json({"error": str(exc)}, exc.status)
+
+    def do_POST(self):
+        self.close_connection = True
+        if not self.allowed():
+            return
+        origins = {f"http://{host}" for host in self.local_hosts}
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in origins:
+            self.send_json({"error": "Запрос отклонён."}, HTTPStatus.FORBIDDEN)
+            return
+        if self.path != "/api/action":
+            self.send_json({"error": "Страница не найдена."}, HTTPStatus.NOT_FOUND)
+            return
+        try:
+            if self.headers.get_content_type() != "application/json":
+                raise ActionError("Ожидается запрос JSON.", HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= MAX_REQUEST:
+                raise ActionError("Недопустимый размер запроса.", HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            self.connection.settimeout(12)
+            form = json.loads(self.rfile.read(length))
+            if not isinstance(form, dict):
+                raise ActionError("Некорректный запрос.")
+            self.send_json(self.server.studio.action(form))
+        except ActionError as exc:
+            self.send_json({"error": str(exc)}, exc.status)
+        except ValueError:
+            self.send_json({"error": "Некорректный запрос."}, HTTPStatus.BAD_REQUEST)
+
+    def events(self):
+        self.close_connection = True
+        self.connection.settimeout(10)
+        self.headers_for(HTTPStatus.OK, "text/event-stream; charset=utf-8")
+        studio = self.server.studio
+        last = -1
+        while True:
+            with studio.condition:
+                studio.condition.wait_for(lambda: studio.closed or studio.version != last, timeout=7)
+                if studio.closed:
+                    return
+                snapshot = studio.snapshot() if studio.version != last else None
+            if snapshot is None:
+                packet = b": keepalive\n\n"
+            else:
+                packet = ("data: " + json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+                          + "\n\n").encode("utf-8")
+                last = snapshot["version"]
+            self.wfile.write(packet)
+            self.wfile.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--data-dir", type=Path,
+                        default=Path(os.environ.get("VIFM_DATA_DIR", ROOT.parent / "data" / "vifm")))
+    parser.add_argument("--parent-pipe", action="store_true")
+    args = parser.parse_args()
+    if not 0 <= args.port <= 65535:
+        parser.error("Порт должен быть от 0 до 65535.")
+    studio = Studio(args.data_dir)
+    try:
+        server = StudioServer(args.port, studio)
+    except OSError as exc:
+        # Windows can report access denied for a port held with exclusive access.
+        if exc.errno not in (errno.EADDRINUSE, errno.EACCES, 10048, 10013) or args.port == 0:
+            raise
+        server = StudioServer(0, studio)
+    with server:
+        if args.parent_pipe:
+            def watch_parent():
+                sys.stdin.readline()
+                server.shutdown()
+
+            threading.Thread(target=watch_parent, daemon=True).start()
+        print(f"READY http://127.0.0.1:{server.server_port}", flush=True)
+        try:
+            server.serve_forever(poll_interval=0.15)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            studio.close()
+
+
+if __name__ == "__main__":
+    main()
