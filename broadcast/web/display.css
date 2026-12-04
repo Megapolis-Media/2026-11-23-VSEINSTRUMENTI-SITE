@@ -6,7 +6,6 @@
   --navy: #082139;
   --red: #d60000;
   --cream: #fffaf3;
-  --amber: #ffce9d;
   --enter: cubic-bezier(.19, .8, .26, 1);
 }
 
@@ -152,37 +151,35 @@ p, h1, h2, dl, dd, ol { margin: 0; }
 .nomination__cards[data-sparse] { --card-type: min(2.16cqw, 4cqh); }
 
 .nominee {
-  --nominee-density: 1;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
   flex: 0 0 auto;
+  container-type: size;
   width: min(45cqw, var(--card-width));
   height: min(74cqh, var(--card-height));
   padding: min(.63cqw, 1.12cqh);
-  gap: calc(.34em + .3cqh);
+  gap: .38em;
   border: 1px solid #d5e9ff51;
   border-radius: min(.9cqw, 1.6cqh);
   background: linear-gradient(160deg, #193b56, #0b1c2b 82%);
   box-shadow: 0 .4cqh 1.6cqh #0004;
-  font-size: calc(var(--card-type) * var(--nominee-density));
+  font-size: var(--card-type);
   overflow: hidden;
   animation: nominee-in 380ms calc(var(--nominee-index) * 22ms) var(--enter) both;
 }
 
 .nominee__portrait {
   position: relative;
-  flex: 1 1 0;
-  min-height: 5.7cqh;
   display: grid;
   place-items: center;
   overflow: hidden;
-  border-radius: min(.52cqw, .95cqh);
+  border-radius: .36em;
   background: radial-gradient(ellipse at 45% 28%, #853044, #3f132d 62%, #230f24);
 }
 
 .nominee__initials {
   color: #ffe3d3;
-  font-size: min(2.1em, 6cqh);
+  font-size: min(2.1em, 22cqh);
   font-weight: 740;
   line-height: 1;
 }
@@ -197,18 +194,29 @@ p, h1, h2, dl, dd, ol { margin: 0; }
 }
 
 .nominee__copy {
-  flex: 0 0 auto;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: .24em;
-  padding: 0 .2em .17em;
+  padding-inline: .2em;
+  font-size: min(1em, 5.3cqh);
   overflow-wrap: anywhere;
 }
+
+.nominee__name, .nominee__role, .nominee__detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.nominee__copy > * { flex: 0 0 auto; }
 
 .nominee__name {
   font-size: 1em;
   font-weight: 800;
   letter-spacing: -.024em;
   line-height: 1.05;
+  -webkit-line-clamp: 3;
 }
 
 .nominee__role {
@@ -226,21 +234,9 @@ p, h1, h2, dl, dd, ol { margin: 0; }
   line-height: 1.24;
 }
 
-.nominee__detail + .nominee__detail { margin-top: .2em; }
 .nominee__detail dt, .nominee__detail dd { display: inline; }
 .nominee__detail dt { color: #ffd3bd; font-weight: 700; }
 .nominee__detail dt:not([hidden]) + dd:not([hidden])::before { content: "· "; }
-
-.nominee--compact .nominee__detail, .nominee--compact .nominee__role, .nominee--compact .nominee__name {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.nominee--compact .nominee__detail { -webkit-line-clamp: var(--nominee-detail-lines); }
-.nominee--compact .nominee__role { -webkit-line-clamp: 2; }
-.nominee--compact .nominee__name { -webkit-line-clamp: 3; }
-.nominee__more { color: var(--amber); font-size: .7em; line-height: .8; }
 
 @keyframes nomination-in {
   from { opacity: 0; }
@@ -272,7 +268,6 @@ p, h1, h2, dl, dd, ol { margin: 0; }
   }
   .nomination__cards[data-sparse] { --card-type: min(4.4cqw, 3.2cqh); }
   .nominee { width: min(68cqw, var(--card-width)); height: min(42cqh, var(--card-height)); }
-  .nominee__portrait { min-height: 4.5cqh; }
 }
 
 .balls {

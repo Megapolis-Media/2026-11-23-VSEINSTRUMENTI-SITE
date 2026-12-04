@@ -148,73 +148,24 @@ function renderNominee(nominee, index) {
   }
 
   const details = card.querySelector(".nominee__details");
-  for (const { label, text } of nominee.details ?? []) {
-    const row = document.createElement("div");
-    row.className = "nominee__detail";
-    const title = document.createElement("dt");
+  const firstDetail = nominee.details?.find(({ label, text }) => label || text);
+  if (firstDetail) {
+    const { label, text } = firstDetail;
+    const title = details.querySelector("dt");
+    const value = details.querySelector("dd");
     title.textContent = label;
     title.hidden = !label;
-    const value = document.createElement("dd");
     value.textContent = text;
     value.hidden = !text;
-    row.append(title, " ", value);
-    details.append(row);
+    details.hidden = false;
   }
-  details.hidden = !details.childElementCount;
   return card;
-}
-
-function fitNominee(card) {
-  const details = card.querySelector(".nominee__details");
-  const more = card.querySelector(".nominee__more");
-  const rows = [...details.children];
-  card.style.removeProperty("--nominee-density");
-  card.style.removeProperty("--nominee-detail-lines");
-  card.classList.remove("nominee--compact");
-  more.hidden = true;
-  rows.forEach(row => { row.hidden = false; });
-  const fits = () => card.scrollHeight <= card.clientHeight + 1;
-  if (fits()) return;
-
-  let low = .73;
-  card.style.setProperty("--nominee-density", low);
-  if (!fits()) {
-    // Keep the name and role readable even when the editor contains very long captions.
-    card.classList.add("nominee--compact");
-    for (let lines = 4; lines >= 1; lines -= 1) {
-      card.style.setProperty("--nominee-detail-lines", lines);
-      if (fits()) return;
-    }
-    while (rows.length && !fits()) {
-      rows.pop().hidden = true;
-      more.hidden = false;
-    }
-    return;
-  }
-  let high = 1;
-  for (let step = 0; step < 6; step += 1) {
-    const density = (low + high) / 2;
-    card.style.setProperty("--nominee-density", density);
-    if (fits()) low = density;
-    else high = density;
-  }
-  card.style.setProperty("--nominee-density", low);
 }
 
 function nominees() {
   let signature;
   let active;
   let leaving;
-  let resizeFrame;
-
-  function fit() {
-    active?.querySelectorAll(".nominee").forEach(fitNominee);
-  }
-
-  addEventListener("resize", () => {
-    cancelAnimationFrame(resizeFrame);
-    resizeFrame = requestAnimationFrame(fit);
-  });
 
   function hideActive() {
     leaving?.remove();
@@ -262,7 +213,6 @@ function nominees() {
     cards.toggleAttribute("data-sparse", count <= 3);
     cards.append(...nomination.nominees.map(renderNominee));
     stage.append(active);
-    fit();
   };
 }
 
