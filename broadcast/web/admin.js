@@ -4,6 +4,8 @@ const byId = (id) => document.getElementById(id);
 const audioInput = byId("audio-input");
 const refreshDevices = byId("refresh-devices");
 const capture = byId("capture");
+const captionVariant = byId("caption-variant");
+const captionDemo = byId("caption-demo");
 const nominationSelect = byId("nomination-select");
 const nomineeSelect = byId("nominee-select");
 const dialog = byId("nominee-dialog");
@@ -59,8 +61,8 @@ function publishPreview(frame) {
 
 function updatePreview() {
   if (!state) return;
-  const { visible, status, sequence, partial } = state.caption;
-  const key = JSON.stringify([visible, status, sequence, partial, state.nomination, state.digits, state.round]);
+  const { visible, status, sequence, text, partial, variant } = state.caption;
+  const key = JSON.stringify([visible, status, sequence, text, partial, variant, state.nomination, state.digits, state.round]);
   if (key !== previewSignature) {
     previewSignature = key;
     for (const frame of previews) publishPreview(frame);
@@ -165,6 +167,11 @@ function drawAudio() {
   const toggle = byId("toggle-caption");
   toggle.disabled = !connected || pending;
   setText(toggle, caption?.visible === false ? "Показать строку" : "Скрыть строку");
+  const variant = String(caption?.variant ?? 2);
+  captionVariant.disabled = !connected || pending;
+  if (!pending) captionVariant.value = variant;
+  const demo = `/display/captions?demo=1&variant=${variant}`;
+  if (captionDemo.getAttribute("href") !== demo) captionDemo.href = demo;
   const key = JSON.stringify([status, caption?.partial, caption?.text, caption?.error, deviceError]);
   if (audioSignature !== key) {
     audioSignature = key;
@@ -373,6 +380,7 @@ capture.addEventListener("click", () => {
   else action("caption.start", { device: audioInput.value });
 });
 byId("toggle-caption").addEventListener("click", () => action("caption.toggle"));
+captionVariant.addEventListener("change", () => action("caption.variant", { variant: Number(captionVariant.value) }));
 nominationSelect.addEventListener("change", () => {
   plannedPage = 1;
   drawNominees();

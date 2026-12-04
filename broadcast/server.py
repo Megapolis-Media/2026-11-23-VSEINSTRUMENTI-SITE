@@ -40,7 +40,8 @@ DISPLAY_PAGES = {
 PAGES = {"/": "index.html", **DISPLAY_PAGES}
 DISPLAY_ASSETS = {"display.css", "display.js", "favicon.svg"}
 ASSETS = DISPLAY_ASSETS | {"admin.css", "admin.js", "studio.webp"}
-DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence")
+DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence", "variant")
+CAPTION_VARIANTS = (1, 2)
 NOMINEES_PER_PAGE = 10
 
 
@@ -97,6 +98,9 @@ class Studio:
             catalog = {}
         self.nominees = catalog.get("nominees", [])
         self.preferred_device = catalog.get("device", "")
+        variant = catalog.get("captionVariant")
+        if type(variant) is not int or variant not in CAPTION_VARIANTS:
+            variant = 2
         self.condition = threading.Condition()
         self.device_lock = threading.Lock()
         self.devices = []
@@ -104,14 +108,16 @@ class Studio:
         self.nomination = None
         self.digits = []
         self.round = 0
-        self.caption = dict(status="idle", visible=True, text="", partial="", sequence=0,
+        self.caption = dict(status="idle", visible=True, text="", partial="", sequence=0, variant=variant,
                             error="", device="", level=0)
         self.worker = None
         self.stop_event = None
         self.closed = False
 
-    def persist(self, nominees, device):
-        data = json.dumps({"nominees": nominees, "device": device},
+    def persist(self, nominees, device, *, caption_variant=None):
+        if caption_variant is None:
+            caption_variant = self.caption["variant"]
+        data = json.dumps({"nominees": nominees, "device": device, "captionVariant": caption_variant},
                           ensure_ascii=False, indent=2).encode("utf-8")
         try:
             atomic_write(self.catalog_path, data)
@@ -317,6 +323,13 @@ class Studio:
                 self.stop_capture()
             elif command == "caption.toggle":
                 self.caption["visible"] = not self.caption["visible"]
+            elif command == "caption.variant":
+                variant = form.get("variant")
+                if type(variant) is not int or variant not in CAPTION_VARIANTS:
+                    raise ActionError("Выберите вариант анимации 1 или 2.")
+                if self.caption["variant"] != variant:
+                    self.persist(self.nominees, self.preferred_device, caption_variant=variant)
+                    self.caption["variant"] = variant
             elif command == "nominee.save":
                 saved = self.save_nominee(form)
             elif command == "nominee.show":

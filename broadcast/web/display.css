@@ -89,6 +89,25 @@ p, h1, h2, dl, dd, ol { margin: 0; }
   text-overflow: ellipsis;
 }
 
+.caption[data-variant="1"] { animation: caption-in 220ms var(--enter) both; }
+.caption[data-variant="1"] .caption__word--enter { animation: caption-word-in 240ms ease-out both; }
+.caption[data-variant="2"] .caption__word--enter { animation: caption-slide-word-in 270ms ease-out both; }
+
+@keyframes caption-in {
+  from { opacity: 0; transform: translateY(28%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes caption-word-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes caption-slide-word-in {
+  from { opacity: .35; }
+  to { opacity: 1; }
+}
+
 .nomination {
   position: absolute;
   inset: 0;

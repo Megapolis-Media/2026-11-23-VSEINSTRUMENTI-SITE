@@ -12,6 +12,7 @@ function captions() {
   stage.append(panel);
 
   const words = [];
+  let variant = 2;
   let confirmed = 0;
   let shown = 0;
   let lineStart = 0;
@@ -31,26 +32,32 @@ function captions() {
     panel.hidden = true;
   }
 
-  function makeWord(word) {
+  function animationsEnabled() {
+    return !motion.matches && !document.hidden;
+  }
+
+  function makeWord(word, enter = false) {
     const node = document.createElement("span");
     node.className = "caption__word";
+    if (enter && animationsEnabled()) node.classList.add("caption__word--enter");
     node.textContent = word;
     return node;
   }
+
+  function settleWords() {
+    for (const word of track.children) word.classList.remove("caption__word--enter");
+  }
+
+  track.addEventListener("animationend", ({ target }) => {
+    target.classList.remove("caption__word--enter");
+  });
 
   function stopShift() {
     shift?.cancel();
     shift = undefined;
   }
 
-  function trimOffscreen() {
-    const edge = line.getBoundingClientRect().left;
-    while (track.firstElementChild?.nextElementSibling
-      && track.firstElementChild.getBoundingClientRect().right <= edge) {
-      track.firstElementChild.remove();
-      lineStart += 1;
-    }
-
+  function keepRecentWords() {
     // Keep a short confirmed tail in case a provisional phrase retracts.
     const discard = Math.min(lineStart, Math.max(confirmed - 96, 0));
     if (!discard) return;
@@ -58,6 +65,17 @@ function captions() {
     confirmed -= discard;
     shown -= discard;
     lineStart -= discard;
+  }
+
+  function trimOffscreen() {
+    const edge = line.getBoundingClientRect().left;
+    while (track.firstElementChild?.nextElementSibling) {
+      const { left, right } = track.firstElementChild.getBoundingClientRect();
+      if (variant === 1 ? left >= edge - 1 : right > edge) break;
+      track.firstElementChild.remove();
+      lineStart += 1;
+    }
+    keepRecentWords();
   }
 
   function fillLeft() {
@@ -69,14 +87,14 @@ function captions() {
   }
 
   function slideFrom(offset) {
-    if (motion.matches || Math.abs(offset) < .5) {
+    if (!animationsEnabled() || Math.abs(offset) < .5) {
       trimOffscreen();
       return;
     }
 
     const animation = track.animate(
       [{ transform: `translateX(${offset}px)` }, { transform: "translateX(0)" }],
-      { duration: 245, easing: "cubic-bezier(.22, .72, .24, 1)" },
+      { duration: 320, easing: "cubic-bezier(.27, .40, .23, 1)" },
     );
     shift = animation;
     animation.onfinish = () => {
@@ -87,11 +105,23 @@ function captions() {
   }
 
   function revealWord() {
+    if (variant === 1) {
+      const node = makeWord(words[shown], true);
+      track.append(node);
+      if (track.getBoundingClientRect().left < line.getBoundingClientRect().left - 1) {
+        track.replaceChildren(node);
+        lineStart = shown;
+      }
+      shown += 1;
+      keepRecentWords();
+      return;
+    }
+
     trimOffscreen();
     // Start from the current visual position even if another word is still sliding.
     const left = track.getBoundingClientRect().left;
     stopShift();
-    track.append(makeWord(words[shown]));
+    track.append(makeWord(words[shown], true));
     shown += 1;
     slideFrom(left - track.getBoundingClientRect().left);
   }
@@ -99,17 +129,18 @@ function captions() {
   function retractWords(length) {
     const anchor = track.children[length - lineStart - 1];
     const left = anchor?.getBoundingClientRect().left;
+    const pageLost = length <= lineStart;
     stopShift();
     shown = length;
     lineStart = Math.min(shown, lineStart);
     while (track.childElementCount > shown - lineStart) track.lastElementChild.remove();
-    fillLeft();
-    slideFrom(anchor ? left - anchor.getBoundingClientRect().left : 0);
+    if (variant === 2 || pageLost) fillLeft();
+    slideFrom(variant === 2 && anchor ? left - anchor.getBoundingClientRect().left : 0);
   }
 
   function revealPending() {
     if (timer || shown === words.length) return;
-    if (motion.matches) {
+    if (!animationsEnabled()) {
       while (shown < words.length) revealWord();
       return;
     }
@@ -126,6 +157,17 @@ function captions() {
 
   function update(state) {
     const { visible, text, partial } = state;
+    const nextVariant = state.variant === 1 ? 1 : 2;
+    if (variant !== nextVariant) {
+      stopShift();
+      settleWords();
+      variant = nextVariant;
+      panel.dataset.variant = variant;
+      if (!panel.hidden) {
+        if (variant === 2) fillLeft();
+        trimOffscreen();
+      }
+    }
     if (!visible || (!text && !partial)) {
       reset();
       return;
@@ -152,17 +194,20 @@ function captions() {
     revealPending();
   }
 
-  motion.addEventListener("change", () => {
+  function settleAnimation() {
     clearTimeout(timer);
     timer = 0;
     stopShift();
+    settleWords();
     if (!panel.hidden) trimOffscreen();
     revealPending();
-  });
+  }
+  motion.addEventListener("change", settleAnimation);
+  document.addEventListener("visibilitychange", settleAnimation);
   addEventListener("resize", () => {
     if (panel.hidden) return;
     stopShift();
-    fillLeft();
+    if (variant === 2) fillLeft();
     trimOffscreen();
   });
 
@@ -303,7 +348,7 @@ function digits() {
   };
 }
 
-function playCaptionDemo(update) {
+function playCaptionDemo(update, variant) {
   const phrases = [
     "Добрый вечер, коллеги! Сегодня вспоминаем самые яркие моменты года и знакомимся с героями нашего эфира.",
     "В студии ВИ.FM уже готовы истории команд, которые весь год помогали друг другу и радовали клиентов.",
@@ -312,7 +357,7 @@ function playCaptionDemo(update) {
   const wordIntervals = [235, 190, 280, 220, 310];
   let phraseIndex = 0;
   let wordCount = 0;
-  const caption = { visible: true, text: "", partial: "", sequence: 0 };
+  const caption = { visible: true, text: "", partial: "", sequence: 0, variant };
 
   function advance() {
     const words = phrases[phraseIndex];
@@ -332,7 +377,7 @@ function playCaptionDemo(update) {
     setTimeout(advance, delay);
   }
 
-  document.title = "ВИ.FM — Тест бегущей строки";
+  document.title = `ВИ.FM — Тест бегущей строки · Вариант ${variant}`;
   stage.querySelector(".caption__brand").textContent = "ТЕСТ";
   advance();
 }
@@ -343,7 +388,7 @@ if (Object.hasOwn(views, name)) {
   const update = views[name]();
   const options = new URLSearchParams(location.search);
   if (name === "captions" && options.get("demo") === "1") {
-    playCaptionDemo(update);
+    playCaptionDemo(update, options.get("variant") === "1" ? 1 : 2);
   } else if (options.get("preview") === "1") {
     addEventListener("message", event => {
       if (event.source === parent && event.origin === location.origin && event.data?.type === "vifm-preview") {
