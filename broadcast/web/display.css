@@ -40,7 +40,6 @@ p, h1, h2, dl, dd, ol { margin: 0; }
   font-size: min(2.35cqw, 4.15cqh);
   font-weight: 650;
   line-height: 1.15;
-  animation: caption-in 220ms var(--enter) both;
 }
 
 .caption__brand {
@@ -66,33 +65,28 @@ p, h1, h2, dl, dd, ol { margin: 0; }
 }
 
 .caption__line {
-  display: flex;
+  position: relative;
   width: 100%;
   min-width: 0;
+  height: 1.15em;
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.caption__track {
+  position: absolute;
+  inset: 0 0 auto auto;
+  display: flex;
+  width: max-content;
   gap: .26em;
   white-space: nowrap;
 }
 
 .caption__word {
   flex: 0 0 auto;
-  max-width: 100%;
+  max-width: 100cqw;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* Align the words to the right only when they fit in the line. */
-.caption__word:first-child { margin-inline-start: auto; }
-
-.caption__word--enter { animation: caption-word-in 240ms ease-out both; }
-
-@keyframes caption-word-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes caption-in {
-  from { opacity: 0; transform: translateY(28%); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 .nomination {

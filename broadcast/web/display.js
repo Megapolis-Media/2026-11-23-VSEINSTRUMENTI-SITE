@@ -8,6 +8,7 @@ function fromTemplate(id) {
 function captions() {
   const panel = fromTemplate("#caption-template");
   const line = panel.querySelector(".caption__line");
+  const track = panel.querySelector(".caption__track");
   stage.append(panel);
 
   const words = [];
@@ -15,6 +16,7 @@ function captions() {
   let shown = 0;
   let lineStart = 0;
   let timer = 0;
+  let shift;
   let sequence;
   let lastText;
   let lastPartial;
@@ -22,61 +24,97 @@ function captions() {
   function reset() {
     clearTimeout(timer);
     timer = 0;
+    stopShift();
     sequence = lastText = lastPartial = undefined;
     confirmed = shown = lineStart = words.length = 0;
-    line.replaceChildren();
+    track.replaceChildren();
     panel.hidden = true;
   }
 
-  function makeWord(word, animate = false) {
+  function makeWord(word) {
     const node = document.createElement("span");
     node.className = "caption__word";
-    if (animate) node.classList.add("caption__word--enter");
     node.textContent = word;
     return node;
   }
 
-  function overflows() {
-    return line.scrollWidth > line.clientWidth + 1;
+  function stopShift() {
+    shift?.cancel();
+    shift = undefined;
   }
 
-  function restoreLine(start) {
-    line.replaceChildren();
-    lineStart = shown;
-    for (let index = shown - 1; index >= start; index -= 1) {
-      const node = makeWord(words[index]);
-      line.prepend(node);
-      if (overflows()) {
-        node.remove();
-        break;
-      }
-      lineStart = index;
+  function trimOffscreen() {
+    const edge = line.getBoundingClientRect().left;
+    while (track.firstElementChild?.nextElementSibling
+      && track.firstElementChild.getBoundingClientRect().right <= edge) {
+      track.firstElementChild.remove();
+      lineStart += 1;
+    }
+
+    // Keep a short confirmed tail in case a provisional phrase retracts.
+    const discard = Math.min(lineStart, Math.max(confirmed - 96, 0));
+    if (!discard) return;
+    words.splice(0, discard);
+    confirmed -= discard;
+    shown -= discard;
+    lineStart -= discard;
+  }
+
+  function fillLeft() {
+    const edge = line.getBoundingClientRect().left;
+    while (lineStart > 0 && track.getBoundingClientRect().left > edge) {
+      lineStart -= 1;
+      track.prepend(makeWord(words[lineStart]));
     }
   }
 
-  function revealWord(animate) {
-    const node = makeWord(words[shown], animate);
-    line.append(node);
-    if (overflows()) {
-      line.replaceChildren(node);
-      // Retain a short confirmed tail in case a provisional phrase retracts across lines.
-      const discard = Math.min(lineStart, Math.max(confirmed - 96, 0));
-      words.splice(0, discard);
-      confirmed -= discard;
-      shown -= discard;
-      lineStart = shown;
+  function slideFrom(offset) {
+    if (motion.matches || Math.abs(offset) < .5) {
+      trimOffscreen();
+      return;
     }
+
+    const animation = track.animate(
+      [{ transform: `translateX(${offset}px)` }, { transform: "translateX(0)" }],
+      { duration: 245, easing: "cubic-bezier(.22, .72, .24, 1)" },
+    );
+    shift = animation;
+    animation.onfinish = () => {
+      if (shift !== animation) return;
+      shift = undefined;
+      trimOffscreen();
+    };
+  }
+
+  function revealWord() {
+    trimOffscreen();
+    // Start from the current visual position even if another word is still sliding.
+    const left = track.getBoundingClientRect().left;
+    stopShift();
+    track.append(makeWord(words[shown]));
     shown += 1;
+    slideFrom(left - track.getBoundingClientRect().left);
+  }
+
+  function retractWords(length) {
+    const anchor = track.children[length - lineStart - 1];
+    const left = anchor?.getBoundingClientRect().left;
+    stopShift();
+    shown = length;
+    lineStart = Math.min(shown, lineStart);
+    while (track.childElementCount > shown - lineStart) track.lastElementChild.remove();
+    fillLeft();
+    slideFrom(anchor ? left - anchor.getBoundingClientRect().left : 0);
   }
 
   function revealPending() {
     if (timer || shown === words.length) return;
     if (motion.matches) {
-      while (shown < words.length) revealWord(false);
+      while (shown < words.length) revealWord();
       return;
     }
 
-    revealWord(true);
+    revealWord();
     const pending = words.length - shown;
     if (pending) {
       timer = setTimeout(() => {
@@ -104,17 +142,9 @@ function captions() {
     while (unchanged < shown && words[unchanged] === next[unchanged - confirmed]) {
       unchanged += 1;
     }
-    if (unchanged < shown) {
-      shown = unchanged;
-      if (shown <= lineStart) {
-        restoreLine(0);
-      } else {
-        while (line.childElementCount > shown - lineStart) line.lastElementChild.remove();
-      }
-    }
-
     words.splice(confirmed, words.length - confirmed, ...next);
     confirmed += final.length;
+    if (unchanged < shown) retractWords(unchanged);
     sequence = state.sequence;
     lastText = text;
     lastPartial = partial;
@@ -125,10 +155,15 @@ function captions() {
   motion.addEventListener("change", () => {
     clearTimeout(timer);
     timer = 0;
+    stopShift();
+    if (!panel.hidden) trimOffscreen();
     revealPending();
   });
   addEventListener("resize", () => {
-    if (!panel.hidden && overflows()) restoreLine(lineStart);
+    if (panel.hidden) return;
+    stopShift();
+    fillLeft();
+    trimOffscreen();
   });
 
   return state => update(state.caption);
