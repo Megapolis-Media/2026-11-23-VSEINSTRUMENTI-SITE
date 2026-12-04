@@ -7,124 +7,128 @@ function fromTemplate(id) {
 
 function captions() {
   const panel = fromTemplate("#caption-template");
-  const viewport = panel.querySelector(".caption__viewport");
-  const track = panel.querySelector(".caption__track");
-  const staticText = panel.querySelector(".caption__static");
+  const line = panel.querySelector(".caption__line");
   stage.append(panel);
 
-  let latestState;
-  let lastSequence;
-  let draft;
-  let offset = 0;
-  let frame = 0;
-  let previousTime = 0;
+  const words = [];
+  let confirmed = 0;
+  let shown = 0;
+  let lineStart = 0;
+  let timer = 0;
+  let sequence;
+  let lastText;
+  let lastPartial;
 
   function reset() {
-    cancelAnimationFrame(frame);
-    frame = 0;
-    previousTime = 0;
-    lastSequence = undefined;
-    draft = undefined;
-    offset = 0;
-    track.replaceChildren();
-    track.style.transform = "";
+    clearTimeout(timer);
+    timer = 0;
+    sequence = lastText = lastPartial = undefined;
+    confirmed = shown = lineStart = words.length = 0;
+    line.replaceChildren();
     panel.hidden = true;
   }
 
-  function discardFirst() {
-    const next = track.firstElementChild.nextElementSibling;
-    if (next) offset += next.offsetLeft;
-    track.firstElementChild.remove();
+  function makeWord(word, animate = false) {
+    const node = document.createElement("span");
+    node.className = "caption__word";
+    if (animate) node.classList.add("caption__word--enter");
+    node.textContent = word;
+    return node;
   }
 
-  function requestScroll() {
-    if (!frame) frame = requestAnimationFrame(scroll);
+  function overflows() {
+    return line.scrollWidth > line.clientWidth + 1;
   }
 
-  function scroll(time) {
-    frame = 0;
-    const seconds = previousTime ? Math.min((time - previousTime) / 1000, .064) : 0;
-    previousTime = time;
-
-    const pendingWidth = track.offsetWidth + offset;
-    const acceleration = Math.min(1.7, Math.max((pendingWidth / viewport.clientWidth - 1) * .35, 0));
-    const speed = viewport.clientHeight * 1.24 * (1 + acceleration);
-    const draftOverflow = draft ? Math.max(0, draft.offsetWidth - viewport.clientWidth * .95) : 0;
-    const stop = draft ? -draft.offsetLeft - draftOverflow : -Infinity;
-    offset = Math.max(stop, offset - seconds * speed);
-
-    while (track.firstElementChild && track.firstElementChild !== draft
-      && offset + track.firstElementChild.offsetWidth < 0) {
-      discardFirst();
+  function restoreLine(start) {
+    line.replaceChildren();
+    lineStart = shown;
+    for (let index = shown - 1; index >= start; index -= 1) {
+      const node = makeWord(words[index]);
+      line.prepend(node);
+      if (overflows()) {
+        node.remove();
+        break;
+      }
+      lineStart = index;
     }
+  }
 
-    if (!track.childElementCount) {
-      offset = 0;
-      previousTime = 0;
-      panel.hidden = true;
+  function revealWord(animate) {
+    const node = makeWord(words[shown], animate);
+    line.append(node);
+    if (overflows()) {
+      line.replaceChildren(node);
+      // Retain a short confirmed tail in case a provisional phrase retracts across lines.
+      const discard = Math.min(lineStart, Math.max(confirmed - 96, 0));
+      words.splice(0, discard);
+      confirmed -= discard;
+      shown -= discard;
+      lineStart = shown;
+    }
+    shown += 1;
+  }
+
+  function revealPending() {
+    if (timer || shown === words.length) return;
+    if (motion.matches) {
+      while (shown < words.length) revealWord(false);
       return;
     }
 
-    track.style.transform = `translate3d(${offset}px, 0, 0)`;
-    if (offset > stop) {
-      requestScroll();
-    } else {
-      previousTime = 0;
+    revealWord(true);
+    const pending = words.length - shown;
+    if (pending) {
+      timer = setTimeout(() => {
+        timer = 0;
+        revealPending();
+      }, Math.max(35, 74 - pending * 2));
     }
-  }
-
-  function appendPhrase(text, className = "") {
-    const phrase = document.createElement("span");
-    phrase.className = className;
-    phrase.textContent = text;
-    track.append(phrase);
-    return phrase;
   }
 
   function update(state) {
-    latestState = state;
-    if (!state?.visible || (!state.text && !state.partial)) {
+    const { visible, text, partial } = state;
+    if (!visible || (!text && !partial)) {
       reset();
       return;
     }
-
-    if (motion.matches) {
-      staticText.textContent = [state.text, state.partial].filter(Boolean).join(" ");
-      panel.hidden = false;
-      return;
+    if (state.sequence < sequence || (state.sequence === sequence && text !== lastText)) {
+      reset();
     }
+    if (state.sequence === sequence && partial === lastPartial) return;
 
-    if (state.sequence !== lastSequence) {
-      lastSequence = state.sequence;
-      if (state.text) {
-        const phrase = draft || appendPhrase(state.text);
-        phrase.textContent = state.text;
-        phrase.classList.remove("caption__draft");
-        draft = undefined;
+    const final = state.sequence === sequence ? [] : (text.match(/\S+/g) ?? []);
+    const next = final.concat(partial.match(/\S+/g) ?? []);
+    // Vosk can revise the end of a draft. Keep every word in the unchanged prefix.
+    let unchanged = confirmed;
+    while (unchanged < shown && words[unchanged] === next[unchanged - confirmed]) {
+      unchanged += 1;
+    }
+    if (unchanged < shown) {
+      shown = unchanged;
+      if (shown <= lineStart) {
+        restoreLine(0);
+      } else {
+        while (line.childElementCount > shown - lineStart) line.lastElementChild.remove();
       }
     }
 
-    if (state.partial) {
-      draft ||= appendPhrase(state.partial, "caption__draft");
-      if (draft.textContent !== state.partial) draft.textContent = state.partial;
-    } else if (draft) {
-      draft.remove();
-      draft = undefined;
-    }
-
-    if (!track.childElementCount) {
-      panel.hidden = true;
-      return;
-    }
-
-    panel.hidden = false;
-    while (track.childElementCount > 24) discardFirst();
-    requestScroll();
+    words.splice(confirmed, words.length - confirmed, ...next);
+    confirmed += final.length;
+    sequence = state.sequence;
+    lastText = text;
+    lastPartial = partial;
+    panel.hidden = words.length === 0;
+    revealPending();
   }
 
   motion.addEventListener("change", () => {
-    reset();
-    update(latestState);
+    clearTimeout(timer);
+    timer = 0;
+    revealPending();
+  });
+  addEventListener("resize", () => {
+    if (!panel.hidden && overflows()) restoreLine(lineStart);
   });
 
   return state => update(state.caption);
@@ -266,18 +270,21 @@ function digits() {
 
 function playCaptionDemo(update) {
   const phrases = [
-    "ТЕСТ · Добрый вечер, коллеги! Сегодня вспоминаем самые яркие моменты года и знакомимся с героями нашего эфира.",
-    "ТЕСТ · В студии ВИ.FM уже готовы истории команд, которые весь год помогали друг другу и радовали клиентов.",
-    "ТЕСТ · Через несколько минут мы объявим имена номинантов. Спасибо всем, кто присоединился к новогоднему эфиру!",
+    "Добрый вечер, коллеги! Сегодня вспоминаем самые яркие моменты года и знакомимся с героями нашего эфира.",
+    "В студии ВИ.FM уже готовы истории команд, которые весь год помогали друг другу и радовали клиентов.",
+    "Через несколько минут мы объявим имена номинантов. Спасибо всем, кто присоединился к новогоднему эфиру!",
   ].map(phrase => phrase.split(" "));
+  const wordIntervals = [235, 190, 280, 220, 310];
   let phraseIndex = 0;
   let wordCount = 0;
   const caption = { visible: true, text: "", partial: "", sequence: 0 };
 
   function advance() {
     const words = phrases[phraseIndex];
-    wordCount = Math.min(wordCount + 4, words.length);
-    if (wordCount < words.length) {
+    wordCount += 1;
+    const pause = wordCount === words.length;
+    const delay = pause ? 1850 : wordIntervals[wordCount % wordIntervals.length];
+    if (!pause) {
       caption.partial = words.slice(0, wordCount).join(" ");
     } else {
       caption.text = words.join(" ");
@@ -287,11 +294,12 @@ function playCaptionDemo(update) {
       wordCount = 0;
     }
     update({ caption });
+    setTimeout(advance, delay);
   }
 
   document.title = "ВИ.FM — Тест бегущей строки";
+  stage.querySelector(".caption__brand").textContent = "ТЕСТ";
   advance();
-  setInterval(advance, 700);
 }
 
 const views = { captions, nominees, digits };
