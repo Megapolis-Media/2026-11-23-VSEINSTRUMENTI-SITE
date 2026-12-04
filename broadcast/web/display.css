@@ -80,6 +80,9 @@ p, h1, h2, dl, dd, ol { margin: 0; }
   text-overflow: ellipsis;
 }
 
+/* Align the words to the right only when they fit in the line. */
+.caption__word:first-child { margin-inline-start: auto; }
+
 .caption__word--enter { animation: caption-word-in 240ms ease-out both; }
 
 @keyframes caption-word-in {
