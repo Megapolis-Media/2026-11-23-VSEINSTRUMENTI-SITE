@@ -64,15 +64,15 @@
             <span class="status-text" id="capture-status" role="status">Захват остановлен</span>
             <meter min="0" max="1" value="0" id="audio-level" aria-label="Уровень входного сигнала"></meter>
           </div>
-          <label for="caption-variant">Анимация строки</label>
+          <p class="control-label" id="caption-variant-label">Анимация строки</p>
+          <div class="caption-variants" id="caption-variants" role="group" aria-labelledby="caption-variant-label">
+            <button type="button" class="button secondary" data-caption-variant="1" aria-pressed="false" disabled>1 · Появление</button>
+            <button type="button" class="button secondary" data-caption-variant="2" aria-pressed="true" disabled>2 · Въезд</button>
+          </div>
           <div class="caption-tools">
-            <select id="caption-variant" disabled>
-              <option value="1">1 · Появление</option>
-              <option value="2" selected>2 · Въезд</option>
-            </select>
+            <p class="caption-sample" id="caption-sample">Распознанная речь появится здесь.</p>
             <a class="text-button" id="caption-demo" href="/display/captions?demo=1&amp;variant=2" target="_blank" rel="noopener" title="Открыть тест выбранного варианта без микрофона">Тест строки<svg aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
-          <p class="caption-sample" id="caption-sample">Распознанная речь появится здесь.</p>
           <p class="inline-error" id="audio-error" role="status" hidden></p>
         </div>
         <footer class="card-actions">

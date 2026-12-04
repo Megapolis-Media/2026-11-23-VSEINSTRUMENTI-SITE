@@ -4,7 +4,7 @@ const byId = (id) => document.getElementById(id);
 const audioInput = byId("audio-input");
 const refreshDevices = byId("refresh-devices");
 const capture = byId("capture");
-const captionVariant = byId("caption-variant");
+const captionVariants = [...byId("caption-variants").querySelectorAll("[data-caption-variant]")];
 const captionDemo = byId("caption-demo");
 const nominationSelect = byId("nomination-select");
 const nomineeSelect = byId("nominee-select");
@@ -168,8 +168,11 @@ function drawAudio() {
   toggle.disabled = !connected || pending;
   setText(toggle, caption?.visible === false ? "Показать строку" : "Скрыть строку");
   const variant = String(caption?.variant ?? 2);
-  captionVariant.disabled = !connected || pending;
-  if (!pending) captionVariant.value = variant;
+  for (const button of captionVariants) {
+    button.disabled = !connected;
+    button.setAttribute("aria-disabled", String(!connected || pending));
+    button.setAttribute("aria-pressed", String(button.dataset.captionVariant === variant));
+  }
   const demo = `/display/captions?demo=1&variant=${variant}`;
   if (captionDemo.getAttribute("href") !== demo) captionDemo.href = demo;
   const key = JSON.stringify([status, caption?.partial, caption?.text, caption?.error, deviceError]);
@@ -380,7 +383,12 @@ capture.addEventListener("click", () => {
   else action("caption.start", { device: audioInput.value });
 });
 byId("toggle-caption").addEventListener("click", () => action("caption.toggle"));
-captionVariant.addEventListener("change", () => action("caption.variant", { variant: Number(captionVariant.value) }));
+for (const button of captionVariants) {
+  const variant = Number(button.dataset.captionVariant);
+  button.addEventListener("click", () => {
+    if (connected && state.caption.variant !== variant) action("caption.variant", { variant });
+  });
+}
 nominationSelect.addEventListener("change", () => {
   plannedPage = 1;
   drawNominees();
