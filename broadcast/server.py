@@ -41,6 +41,7 @@ PAGES = {"/": "index.html", **DISPLAY_PAGES}
 DISPLAY_ASSETS = {"display.css", "display.js", "favicon.svg"}
 ASSETS = DISPLAY_ASSETS | {"admin.css", "admin.js", "studio.webp"}
 DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence")
+NOMINEES_PER_PAGE = 10
 
 
 class ActionError(ValueError):
@@ -100,7 +101,7 @@ class Studio:
         self.device_lock = threading.Lock()
         self.devices = []
         self.version = 0
-        self.nominee = None
+        self.nomination = None
         self.digits = []
         self.round = 0
         self.caption = dict(status="idle", visible=True, text="", partial="", sequence=0,
@@ -123,17 +124,20 @@ class Studio:
 
     def snapshot(self, *, display_only=False):
         with self.condition:
-            state = dict(version=self.version, nominee=self.nominee, digits=self.digits,
+            state = dict(version=self.version, nomination=self.nomination, digits=self.digits,
                          round=self.round, caption=self.caption)
             if display_only:
                 state["caption"] = {field: self.caption[field] for field in DISPLAY_CAPTION_FIELDS}
             else:
-                state.update(nominees=self.nominees, preferredDevice=self.preferred_device)
+                state.update(nominees=self.nominees, nomineesPerPage=NOMINEES_PER_PAGE,
+                             preferredDevice=self.preferred_device)
             return copy.deepcopy(state)
 
     def is_active_photo(self, path):
         with self.condition:
-            return self.nominee is not None and self.nominee["photo"] == path
+            return self.nomination is not None and any(
+                nominee["photo"] == path for nominee in self.nomination["nominees"]
+            )
 
     def list_devices(self, refresh=True):
         with self.device_lock:
@@ -155,7 +159,7 @@ class Studio:
         raise ActionError("Карточка не найдена.", HTTPStatus.NOT_FOUND)
 
     def clean_photo(self, url):
-        if not url or (self.nominee and self.nominee["photo"] == url):
+        if not url or self.is_active_photo(url):
             return
         if any(nominee["photo"] == url for nominee in self.nominees):
             return
@@ -181,8 +185,8 @@ class Studio:
             if label or content:
                 values.append({"label": label, "text": content})
         nominee = dict(id=existing["id"] if existing else uuid.uuid4().hex,
-                       name=field(form.get("name", ""), "Имя и фамилия", 90, required=True),
-                       category=field(form.get("category", ""), "Номинация", 85, required=True),
+                       name=field(form.get("name", ""), "ФИО", 90, required=True),
+                       category=field(form.get("category", ""), "Блок номинаций", 85, required=True),
                        role=field(form.get("role", ""), "Должность", 120),
                        details=values, photo=existing["photo"] if existing else "")
         upload = form.get("photoData")
@@ -211,6 +215,43 @@ class Studio:
         if existing and existing["photo"] != nominee["photo"]:
             self.clean_photo(existing["photo"])
         return nominee["id"]
+
+    def show_nomination(self, category, page, *, after_delete=False):
+        nominees = [item for item in self.nominees if item["category"] == category]
+        page_count = (len(nominees) + NOMINEES_PER_PAGE - 1) // NOMINEES_PER_PAGE
+        if after_delete:
+            if not page_count:
+                self.hide_nomination()
+                return
+            page = min(page, page_count)
+        elif not page_count:
+            raise ActionError("Блок номинаций не найден.", HTTPStatus.NOT_FOUND)
+        elif type(page) is not int or not 1 <= page <= page_count:
+            raise ActionError(f"Выберите страницу от 1 до {page_count}.")
+        start = (page - 1) * NOMINEES_PER_PAGE
+        self.set_nomination(dict(category=category, page=page, pageCount=page_count,
+                                 nominees=nominees[start : start + NOMINEES_PER_PAGE]))
+
+    def set_nomination(self, nomination):
+        previous = self.nomination
+        self.nomination = nomination
+        if previous:
+            for nominee in previous["nominees"]:
+                self.clean_photo(nominee["photo"])
+
+    def hide_nomination(self):
+        self.set_nomination(None)
+
+    def delete_nominee(self, id_):
+        nominee = self.find_nominee(id_)
+        updated = [item for item in self.nominees if item is not nominee]
+        self.persist(updated, self.preferred_device)
+        self.nominees = updated
+        live = self.nomination
+        if live and (live["category"] == nominee["category"] or
+                     any(item["id"] == id_ for item in live["nominees"])):
+            self.show_nomination(live["category"], live["page"], after_delete=True)
+        self.clean_photo(nominee["photo"])
 
     def start_capture(self, device):
         if self.worker:
@@ -278,22 +319,13 @@ class Studio:
                 self.caption["visible"] = not self.caption["visible"]
             elif command == "nominee.save":
                 saved = self.save_nominee(form)
-            elif command in ("nominee.show", "nominee.hide", "nominee.delete"):
-                previous = self.nominee
-                if command == "nominee.show":
-                    self.nominee = self.find_nominee(form.get("id"))
-                elif command == "nominee.hide":
-                    self.nominee = None
-                else:
-                    nominee = self.find_nominee(form.get("id"))
-                    updated = [item for item in self.nominees if item is not nominee]
-                    self.persist(updated, self.preferred_device)
-                    self.nominees = updated
-                    if previous and previous["id"] == nominee["id"]:
-                        self.nominee = None
-                    self.clean_photo(nominee["photo"])
-                if previous and previous is not self.nominee:
-                    self.clean_photo(previous["photo"])
+            elif command == "nominee.show":
+                category = field(form.get("category", ""), "Блок номинаций", 85, required=True)
+                self.show_nomination(category, form.get("page", 1))
+            elif command == "nominee.hide":
+                self.hide_nomination()
+            elif command == "nominee.delete":
+                self.delete_nominee(form.get("id"))
             elif command == "digit.add":
                 digit = form.get("digit")
                 if type(digit) is not int or not 0 <= digit <= 9:

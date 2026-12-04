@@ -21,15 +21,28 @@
     </section>
   </template>
 
+  <template id="nomination-template">
+    <section class="nomination" aria-label="Номинации">
+      <header class="nomination__header">
+        <h1 class="nomination__title"></h1>
+        <p class="nomination__page" hidden></p>
+      </header>
+      <div class="nomination__cards"></div>
+    </section>
+  </template>
+
   <template id="nominee-template">
     <article class="nominee">
-      <div class="nominee__copy">
-        <p class="nominee__category"></p>
-        <h1 class="nominee__name"></h1>
-        <p class="nominee__role"></p>
+      <div class="nominee__portrait">
+        <span class="nominee__initials" aria-hidden="true"></span>
+        <img class="nominee__photo" alt="" decoding="async" hidden>
       </div>
-      <img class="nominee__photo" alt="">
-      <dl class="nominee__details"></dl>
+      <div class="nominee__copy">
+        <h2 class="nominee__name"></h2>
+        <p class="nominee__role"></p>
+        <dl class="nominee__details"></dl>
+        <p class="nominee__more" aria-label="Есть дополнительные подписи" hidden>…</p>
+      </div>
     </article>
   </template>
 

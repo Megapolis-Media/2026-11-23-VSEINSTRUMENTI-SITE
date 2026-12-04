@@ -4,6 +4,7 @@ const byId = (id) => document.getElementById(id);
 const audioInput = byId("audio-input");
 const refreshDevices = byId("refresh-devices");
 const capture = byId("capture");
+const nominationSelect = byId("nomination-select");
 const nomineeSelect = byId("nominee-select");
 const dialog = byId("nominee-dialog");
 const form = byId("nominee-form");
@@ -32,6 +33,9 @@ let savedPhoto = "";
 let draftPhoto = "";
 let removePhoto = false;
 let catalogSignature = "";
+let nomineeOptionsSignature = "";
+let nominations = new Map();
+let plannedPage = 1;
 let previewSignature = "";
 let audioSignature = "";
 let digitsSignature = "";
@@ -56,7 +60,7 @@ function publishPreview(frame) {
 function updatePreview() {
   if (!state) return;
   const { visible, status, sequence, partial } = state.caption;
-  const key = JSON.stringify([visible, status, sequence, partial, state.nominee, state.digits, state.round]);
+  const key = JSON.stringify([visible, status, sequence, partial, state.nomination, state.digits, state.round]);
   if (key !== previewSignature) {
     previewSignature = key;
     for (const frame of previews) publishPreview(frame);
@@ -67,30 +71,81 @@ function selectedNominee() {
   return state?.nominees.find((nominee) => nominee.id === nomineeSelect.value);
 }
 
-function drawNominees() {
+function updateNominations() {
   const nominees = state?.nominees ?? [];
   const signature = JSON.stringify(nominees.map(({ id, name, category }) => [id, name, category]));
-  if (catalogSignature !== signature) {
+  if (catalogSignature === signature) return;
+  catalogSignature = signature;
+  const category = nominationSelect.value;
+  nominations = new Map();
+  for (const nominee of nominees) {
+    if (!nominations.has(nominee.category)) nominations.set(nominee.category, []);
+    nominations.get(nominee.category).push(nominee);
+  }
+  const categories = [...nominations.keys()];
+  nominationSelect.replaceChildren(...(categories.length
+    ? categories.map(name => new Option(name, name))
+    : [new Option("Блоков пока нет", "")]));
+  byId("nomination-categories").replaceChildren(...categories.map(name => new Option(name, name)));
+  if (nominations.has(category)) {
+    nominationSelect.value = category;
+  } else {
+    const active = state?.nomination?.category;
+    if (nominations.has(active)) nominationSelect.value = active;
+    plannedPage = 1;
+  }
+}
+
+function nominationControls() {
+  const category = nominationSelect.value;
+  const nominees = nominations.get(category) ?? [];
+  const live = state?.nomination;
+  const onAir = live?.category === category;
+  const pageCount = Math.ceil(nominees.length / (state?.nomineesPerPage ?? 1));
+  const page = Math.min(onAir ? live.page : plannedPage, pageCount || 1);
+  return { category, nominees, live, onAir, pageCount, page };
+}
+
+function drawNominees() {
+  updateNominations();
+  const { nominees, live, onAir, pageCount, page } = nominationControls();
+  plannedPage = page;
+  const signature = JSON.stringify(nominees.map(({ id, name }) => [id, name]));
+  if (nomineeOptionsSignature !== signature) {
     const previous = nomineeSelect.value;
-    const options = nominees.map(({ id, name, category }) => new Option(`${name} · ${category}`, id));
+    const options = nominees.map(({ id, name }) => new Option(name, id));
     nomineeSelect.replaceChildren(...(options.length ? options : [new Option("Карточек пока нет", "")]));
     if (nominees.some(({ id }) => id === previous)) nomineeSelect.value = previous;
-    catalogSignature = signature;
+    nomineeOptionsSignature = signature;
   }
-  const selected = selectedNominee();
-  const active = state?.nominee;
-  setText(byId("nominee-status"), active ? `В эфире · ${active.name}` : "В эфире · пусто");
-  byId("nominee-status").dataset.live = Boolean(active);
-  setText(byId("nominee-summary"), selected
-    ? [selected.role, selected.photo ? "Фото загружено" : "Фото не добавлено"].filter(Boolean).join(" · ")
-    : "Добавьте фото и подписи к карточке.");
-  byId("edit-nominee").hidden = !selected;
-  for (const button of ["edit-nominee", "show-nominee", "hide-nominee", "add-nominee"]) {
-    byId(button).disabled = !connected || pending ||
-      ((button === "edit-nominee" || button === "show-nominee") && !selected) ||
-      (button === "hide-nominee" && !active);
+  const locked = !connected || pending;
+  const marker = live?.pageCount > 1 ? ` · ${live.page} из ${live.pageCount}` : "";
+  const status = byId("nominee-status");
+  setText(status, live ? `В эфире · ${live.category}${marker}` : "В эфире · пусто");
+  status.dataset.live = Boolean(live);
+  byId("nomination-navigation").hidden = Math.max(pageCount, onAir ? live.pageCount : 0) <= 1;
+  setText(byId("nomination-page"), `Страница ${page} из ${pageCount || 1}`);
+  byId("nomination-previous").disabled = locked || page <= 1;
+  byId("nomination-next").disabled = locked || page >= pageCount;
+  byId("edit-nominee").hidden = !nominees.length;
+  byId("edit-nominee").disabled = locked || !nominees.length;
+  byId("show-nominee").disabled = locked || !nominees.length;
+  byId("hide-nominee").disabled = locked || !live;
+  byId("add-nominee").disabled = locked;
+  nominationSelect.disabled = locked || !nominations.size;
+  nomineeSelect.disabled = locked || !nominees.length;
+}
+
+function turnNominationPage(offset) {
+  const { category, page, pageCount, onAir } = nominationControls();
+  const next = page + offset;
+  if (next < 1 || next > pageCount) return;
+  if (onAir) {
+    action("nominee.show", { category, page: next });
+  } else {
+    plannedPage = next;
+    drawNominees();
   }
-  nomineeSelect.disabled = !connected || !nominees.length;
 }
 
 function drawAudio() {
@@ -264,6 +319,7 @@ function openEditor(nominee) {
   for (const field of ["name", "category", "role"]) {
     form.elements.namedItem(field).value = nominee?.[field] ?? "";
   }
+  if (!nominee) form.elements.namedItem("category").value = nominationSelect.value;
   fields.replaceChildren();
   for (const detail of nominee?.details ?? []) createField(detail);
   byId("add-field").disabled = fields.children.length >= 8;
@@ -317,10 +373,18 @@ capture.addEventListener("click", () => {
   else action("caption.start", { device: audioInput.value });
 });
 byId("toggle-caption").addEventListener("click", () => action("caption.toggle"));
-nomineeSelect.addEventListener("change", drawNominees);
+nominationSelect.addEventListener("change", () => {
+  plannedPage = 1;
+  drawNominees();
+});
 byId("add-nominee").addEventListener("click", () => openEditor());
 byId("edit-nominee").addEventListener("click", () => openEditor(selectedNominee()));
-byId("show-nominee").addEventListener("click", () => action("nominee.show", { id: nomineeSelect.value }));
+byId("nomination-previous").addEventListener("click", () => turnNominationPage(-1));
+byId("nomination-next").addEventListener("click", () => turnNominationPage(1));
+byId("show-nominee").addEventListener("click", () => {
+  const { category, page } = nominationControls();
+  action("nominee.show", { category, page });
+});
 byId("hide-nominee").addEventListener("click", () => action("nominee.hide"));
 for (const button of digitButtons) {
   button.addEventListener("click", () => action("digit.add", { digit: Number(button.dataset.digit) }));
@@ -375,8 +439,13 @@ form.addEventListener("submit", async (event) => {
     if (fileInput.files[0]) payload.photoData = await fileBase64(fileInput.files[0]);
     const result = await action("nominee.save", payload, byId("form-error"));
     if (result) {
+      const saved = state.nominees.find(({ id }) => id === result.savedId);
+      if (saved && nominationSelect.value !== saved.category) {
+        nominationSelect.value = saved.category;
+        plannedPage = 1;
+        drawNominees();
+      }
       nomineeSelect.value = result.savedId;
-      drawNominees();
       dialog.close();
     }
   } catch (error) {

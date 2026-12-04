@@ -130,36 +130,96 @@ function captions() {
   return state => update(state.caption);
 }
 
+function renderNominee(nominee, index) {
+  const card = fromTemplate("#nominee-template");
+  card.style.setProperty("--nominee-index", index);
+  card.querySelector(".nominee__name").textContent = nominee.name;
+  const role = card.querySelector(".nominee__role");
+  role.textContent = nominee.role;
+  role.hidden = !nominee.role;
+
+  const initials = card.querySelector(".nominee__initials");
+  initials.textContent = nominee.name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("");
+  const photo = card.querySelector(".nominee__photo");
+  if (nominee.photo) {
+    photo.addEventListener("error", () => { photo.hidden = true; }, { once: true });
+    photo.src = nominee.photo;
+    photo.hidden = false;
+  }
+
+  const details = card.querySelector(".nominee__details");
+  for (const { label, text } of nominee.details ?? []) {
+    const row = document.createElement("div");
+    row.className = "nominee__detail";
+    const title = document.createElement("dt");
+    title.textContent = label;
+    title.hidden = !label;
+    const value = document.createElement("dd");
+    value.textContent = text;
+    value.hidden = !text;
+    row.append(title, " ", value);
+    details.append(row);
+  }
+  details.hidden = !details.childElementCount;
+  return card;
+}
+
+function fitNominee(card) {
+  const details = card.querySelector(".nominee__details");
+  const more = card.querySelector(".nominee__more");
+  const rows = [...details.children];
+  card.style.removeProperty("--nominee-density");
+  card.style.removeProperty("--nominee-detail-lines");
+  card.classList.remove("nominee--compact");
+  more.hidden = true;
+  rows.forEach(row => { row.hidden = false; });
+  const fits = () => card.scrollHeight <= card.clientHeight + 1;
+  if (fits()) return;
+
+  let low = .73;
+  card.style.setProperty("--nominee-density", low);
+  if (!fits()) {
+    // Keep the name and role readable even when the editor contains very long captions.
+    card.classList.add("nominee--compact");
+    for (let lines = 4; lines >= 1; lines -= 1) {
+      card.style.setProperty("--nominee-detail-lines", lines);
+      if (fits()) return;
+    }
+    while (rows.length && !fits()) {
+      rows.pop().hidden = true;
+      more.hidden = false;
+    }
+    return;
+  }
+  let high = 1;
+  for (let step = 0; step < 6; step += 1) {
+    const density = (low + high) / 2;
+    card.style.setProperty("--nominee-density", density);
+    if (fits()) low = density;
+    else high = density;
+  }
+  card.style.setProperty("--nominee-density", low);
+}
+
 function nominees() {
   let signature;
   let active;
   let leaving;
+  let resizeFrame;
 
   function fit() {
-    if (!active) return;
-
-    active.style.removeProperty("--nominee-density");
-    if (active.scrollHeight <= active.clientHeight + 1) return;
-
-    // Keep headings, photo and every field inside the title-safe region of the overlay.
-    let low = .4;
-    let high = 1;
-    for (let step = 0; step < 6; step += 1) {
-      const density = (low + high) / 2;
-      active.style.setProperty("--nominee-density", density);
-      if (active.scrollHeight <= active.clientHeight + 1) low = density;
-      else high = density;
-    }
-    active.style.setProperty("--nominee-density", low);
+    active?.querySelectorAll(".nominee").forEach(fitNominee);
   }
 
-  addEventListener("resize", fit);
+  addEventListener("resize", () => {
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(fit);
+  });
 
   function hideActive() {
     leaving?.remove();
     leaving = undefined;
     if (!active) return;
-
     const outgoing = active;
     active = undefined;
     if (motion.matches) {
@@ -167,60 +227,40 @@ function nominees() {
       return;
     }
 
-    const position = getComputedStyle(outgoing);
-    outgoing.style.setProperty("--leaving-opacity", position.opacity);
-    outgoing.style.setProperty("--leaving-transform", position.transform);
-    outgoing.classList.add("nominee--leaving");
+    outgoing.style.setProperty("--leaving-opacity", getComputedStyle(outgoing).opacity);
+    outgoing.classList.add("nomination--leaving");
     outgoing.setAttribute("aria-hidden", "true");
     leaving = outgoing;
-
-    // Keep at most one exiting card, including if motion preferences change mid-transition.
     setTimeout(() => {
       outgoing.remove();
       if (leaving === outgoing) leaving = undefined;
     }, 210);
   }
 
-  return ({ nominee }) => {
-    const next = JSON.stringify(nominee);
+  return ({ nomination }) => {
+    const next = JSON.stringify(nomination);
     if (next === signature) return;
     signature = next;
     hideActive();
-    if (!nominee) return;
+    if (!nomination) return;
 
-    active = fromTemplate("#nominee-template");
-    active.querySelector(".nominee__name").textContent = nominee.name;
-    const category = active.querySelector(".nominee__category");
-    category.textContent = nominee.category;
-    category.hidden = !nominee.category;
-    const role = active.querySelector(".nominee__role");
-    role.textContent = nominee.role;
-    role.hidden = !nominee.role;
+    active = fromTemplate("#nomination-template");
+    active.querySelector(".nomination__title").textContent = nomination.category;
+    const page = active.querySelector(".nomination__page");
+    page.textContent = `${nomination.page} / ${nomination.pageCount}`;
+    page.setAttribute("aria-label", `Страница ${nomination.page} из ${nomination.pageCount}`);
+    page.hidden = nomination.pageCount <= 1;
 
-    const photo = active.querySelector(".nominee__photo");
-    photo.hidden = !nominee.photo;
-    if (nominee.photo) {
-      photo.addEventListener("error", () => {
-        photo.hidden = true;
-        fit();
-      }, { once: true });
-      photo.src = nominee.photo;
-    }
-
-    const details = active.querySelector(".nominee__details");
-    for (const { label, text } of nominee.details || []) {
-      const row = document.createElement("div");
-      row.className = "nominee__detail";
-      const title = document.createElement("dt");
-      title.textContent = label;
-      title.hidden = !label;
-      const value = document.createElement("dd");
-      value.textContent = text;
-      value.hidden = !text;
-      row.append(title, value);
-      details.append(row);
-    }
-    details.hidden = !details.childElementCount;
+    const count = nomination.nominees.length;
+    const columns = count <= 3 ? count : Math.ceil(count / 2);
+    const portraitColumns = Math.min(count, count <= 4 ? 2 : 3);
+    const cards = active.querySelector(".nomination__cards");
+    cards.style.setProperty("--landscape-columns", columns);
+    cards.style.setProperty("--landscape-rows", Math.ceil(count / columns));
+    cards.style.setProperty("--portrait-columns", portraitColumns);
+    cards.style.setProperty("--portrait-rows", Math.ceil(count / portraitColumns));
+    cards.toggleAttribute("data-sparse", count <= 3);
+    cards.append(...nomination.nominees.map(renderNominee));
     stage.append(active);
     fit();
   };

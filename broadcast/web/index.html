@@ -18,6 +18,8 @@
     <symbol id="refresh" viewBox="0 0 24 24"><path d="M19.5 9A8 8 0 1 0 20 14m0-10v5h-5"/></symbol>
     <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="previous" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
     <symbol id="monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></symbol>
   </svg>
 
@@ -80,19 +82,23 @@
           <a class="square" href="/display/nominees" target="_blank" rel="noopener" aria-label="Открыть экран номинаций" title="Открыть экран номинаций"><svg><use href="#arrow"/></svg></a>
         </header>
         <div class="card-content nominee-controls">
-          <label for="nominee-select">Карточка участника</label>
+          <label for="nomination-select">Блок номинаций</label>
+          <select id="nomination-select" disabled><option value="">Блоков пока нет</option></select>
+          <div class="nomination-navigation" role="group" aria-label="Страницы блока" id="nomination-navigation" hidden>
+            <button type="button" class="square" id="nomination-previous" aria-label="Предыдущая страница" title="Предыдущая страница" disabled><svg aria-hidden="true"><use href="#previous"/></svg></button>
+            <p id="nomination-page" role="status">Страница 1 из 1</p>
+            <button type="button" class="square" id="nomination-next" aria-label="Следующая страница" title="Следующая страница" disabled><svg aria-hidden="true"><use href="#next"/></svg></button>
+          </div>
+          <p class="status-text nominee-status" id="nominee-status" role="status">В эфире · пусто</p>
+          <label for="nominee-select">Карточки блока</label>
           <div class="input-row">
             <select id="nominee-select" disabled><option value="">Карточек пока нет</option></select>
-            <button type="button" class="square" id="add-nominee" aria-label="Добавить участника" title="Добавить участника" disabled><svg><use href="#plus"/></svg></button>
+            <button type="button" class="square" id="add-nominee" aria-label="Добавить участника" title="Добавить участника" disabled><svg aria-hidden="true"><use href="#plus"/></svg></button>
           </div>
-          <div class="nominee-status">
-            <div class="status-text" id="nominee-status" role="status">В эфире · пусто</div>
-            <button type="button" class="text-button" id="edit-nominee" hidden>Редактировать</button>
-          </div>
-          <p class="helper" id="nominee-summary">Добавьте фото и подписи к карточке.</p>
+          <button type="button" class="text-button" id="edit-nominee" hidden>Редактировать карточку</button>
         </div>
         <footer class="card-actions">
-          <button type="button" class="button primary grow" id="show-nominee" disabled>Показать</button>
+          <button type="button" class="button primary grow" id="show-nominee" disabled>Показать блок</button>
           <button type="button" class="button secondary" id="hide-nominee" disabled>Скрыть</button>
         </footer>
       </section>
@@ -139,10 +145,12 @@
       </header>
       <div class="dialog-body">
         <div class="form-grid">
-          <label>Имя и фамилия<input name="name" maxlength="90" required></label>
-          <label>Номинация<input name="category" maxlength="85" required></label>
+          <label>ФИО<input name="name" maxlength="90" required></label>
+          <label>Блок номинаций<input name="category" list="nomination-categories" maxlength="85" required></label>
+          <datalist id="nomination-categories"></datalist>
           <label class="form-wide">Должность<input name="role" maxlength="120"></label>
         </div>
+        <p class="helper nomination-form-hint">Выберите существующий блок или введите название нового.</p>
         <div class="photo-row">
           <div class="photo-preview"><img id="photo-preview" alt="Фото участника" hidden><span id="photo-empty">Фото</span></div>
           <div class="photo-fields">
