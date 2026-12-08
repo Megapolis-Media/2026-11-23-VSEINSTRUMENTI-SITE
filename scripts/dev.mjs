@@ -8,6 +8,10 @@ import { demoRadio } from '../server/demo-radio.mjs'
 import { openStore } from '../server/store.mjs'
 
 const root = fileURLToPath(new URL('../public/', import.meta.url))
+const host = process.env.VI_HOST || '127.0.0.1'
+if ((host !== '127.0.0.1' || process.env.NODE_ENV === 'production') && !process.env.ADMIN_PASSWORD?.trim()) {
+  throw new Error('ADMIN_PASSWORD is required for a production or non-loopback listener.')
+}
 const data = resolve(process.env.VI_DATA_DIR || 'data')
 const uploads = join(data, 'media')
 const api = createApi(openStore(join(data, 'local.sqlite')), uploads)
@@ -74,4 +78,4 @@ const server = createServer(async (request, response) => {
 
 const portPosition = process.argv.indexOf('--port')
 const port = Number(portPosition >= 0 ? process.argv[portPosition + 1] : process.env.PORT || 3026)
-server.listen(port, '127.0.0.1', () => console.log(`ВИ.FM — http://127.0.0.1:${server.address().port}/`))
+server.listen(port, host, () => console.log(`ВИ.FM — http://${host}:${server.address().port}/`))
