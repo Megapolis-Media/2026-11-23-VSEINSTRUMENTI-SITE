@@ -1,0 +1,7 @@
+{
+  "name": "vi-fm-new-year",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "dev": "node scripts/dev.mjs" }
+}

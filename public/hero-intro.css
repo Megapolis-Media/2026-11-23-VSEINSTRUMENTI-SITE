@@ -1,0 +1,157 @@
+/* The inline preview covers the studio until all of its layers are ready. */
+.hero-preview { display: none; position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.hero-preview img { width: 100%; height: 100%; }
+html:is([data-hero-intro="waiting"], [data-hero-intro="ready"]) .hero-preview { display: block; }
+html[data-hero-intro="waiting"] .hero-preview { animation: hold-dark-studio 1s both; }
+html[data-hero-intro="waiting"] :is(.hero-frame > :not(.hero-preview), .hero .reflection) { visibility: hidden; }
+html[data-hero-intro] .hero-frame { background: var(--edge); }
+html[data-hero-intro="ready"] :is(.hero-preview, .hero-radio, .hero .reflection) {
+  animation: show-dark-studio .28s ease-out both;
+}
+html[data-hero-intro="ready"] .hero-preview {
+  animation-direction: reverse;
+  animation-timing-function: linear;
+}
+html:is([data-hero-intro="ready"], [data-hero-intro="playing"]) .hero-frame .studio-scene {
+  animation: studio-light calc(1.65s * var(--intro-pace)) both;
+}
+html:is([data-hero-intro="ready"], [data-hero-intro="playing"]) .hero .reflection .studio-scene {
+  animation: studio-reflection calc(1.8s * var(--intro-pace)) both;
+}
+html[data-hero-intro="ready"] :is(.hero-brand, .hero-schedule, .replay-note, .hero-equalizer-lights) { opacity: 0; }
+html[data-hero-intro="ready"] .radio-button { opacity: .46; filter: brightness(.62); }
+
+html[data-hero-intro="playing"] :is(.hero-schedule, .replay-note) {
+  animation: show-schedule calc(.85s * var(--intro-pace)) calc(1.05s * var(--intro-pace)) both;
+}
+/* Each glow loop starts at its own ignition's last frame and keeps running in the lit state. */
+html:is([data-hero-intro="playing"], [data-hero-intro="lit"]) .hero-brand {
+  --neon-intro-duration: calc(1.12s * var(--intro-pace));
+  --neon-intro-delay: calc(1.02s * var(--intro-pace));
+  animation: neon-sign var(--neon-intro-duration) var(--neon-intro-delay) both,
+    sign-glow 5s calc(var(--neon-intro-delay) + var(--neon-intro-duration)) ease-in-out infinite;
+}
+html:is([data-hero-intro="playing"], [data-hero-intro="lit"]) .radio-button {
+  --neon-intro-duration: calc(1.08s * var(--intro-pace));
+  --neon-intro-delay: calc(1.19s * var(--intro-pace));
+  animation: neon-button var(--neon-intro-duration) var(--neon-intro-delay) both,
+    radio-glow 5s calc(var(--neon-intro-delay) + var(--neon-intro-duration)) ease-in-out infinite;
+}
+html[data-hero-intro="playing"] .radio-button:focus-visible {
+  opacity: 1 !important;
+}
+
+html:is([data-hero-intro="ready"], [data-hero-intro="playing"]) .hero-frame :is(.layer-lights-left, .layer-lights-right) {
+  animation: string-on calc(1.04s * var(--intro-pace)) both;
+}
+
+.hero-motion-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.layer-tree[data-motion-composite] > img { visibility: hidden; }
+
+.hero-twinkle { opacity: 0; transform-box: fill-box; transform-origin: center; mix-blend-mode: screen; }
+.hero-bulb-shade { opacity: 0; }
+html:is([data-hero-intro="ready"], [data-hero-intro="playing"]) .layer-tree .hero-bulb-shade { opacity: .88; }
+.layer-tree { --bulb-start: 2.45s; }
+
+/* Garland glow continues through the transition from the preview to the live scene. */
+html:is([data-hero-intro="ready"], [data-hero-intro="playing"], [data-hero-intro="lit"]) .hero-frame :is(.layer-lights-left, .layer-lights-right) > img {
+  animation: string-glow 4.7s calc(1.04s * var(--intro-pace)) ease-in-out infinite;
+}
+html[data-hero-intro="ready"] :is(.layer-lights-left, .layer-lights-right) :is(.hero-twinkle, .hero-bulb-shade),
+html:is([data-hero-intro="playing"], [data-hero-intro="lit"]) :is(.hero-twinkle, .hero-bulb-shade) {
+  animation: var(--bulb-animation) var(--bulb-tempo) calc((var(--bulb-start, 0s) + var(--bulb-delay)) * var(--intro-pace)) ease-in-out infinite;
+}
+.hero-twinkle { --bulb-animation: bulb-shine; }
+.hero-bulb-shade { --bulb-animation: bulb-dim; }
+
+.hero-equalizer-bar { transform-box: fill-box; transform-origin: center bottom; }
+.hero-fader-cap { transform: translate(0, 0); will-change: transform; }
+html:is([data-hero-intro="playing"], [data-hero-intro="lit"]) .hero-equalizer-bar {
+  animation: equalizer-meter var(--meter-tempo) var(--meter-offset) steps(4, jump-end) infinite;
+}
+html[data-hero-intro="playing"] .hero-equalizer-lights {
+  animation: console-on calc(.62s * var(--intro-pace)) calc(2.52s * var(--intro-pace)) both;
+}
+html:is([data-hero-intro="playing"], [data-hero-intro="lit"]) .hero-fader-cap {
+  animation: fader-slide var(--fader-tempo) calc((2.66s + var(--fader-start)) * var(--intro-pace)) ease-in-out infinite;
+}
+.hero-frame[data-motion-paused] :is(.hero-equalizer-bar, .hero-fader-cap),
+html[data-hero-intro="lit"] .hero-frame[data-motion-paused] :is(.hero-brand, .radio-button) {
+  animation-play-state: paused !important;
+}
+
+@keyframes hold-dark-studio { from, to { opacity: 1; } }
+@keyframes show-dark-studio { from { opacity: 0; } to { opacity: 1; } }
+@keyframes studio-light {
+  0% { filter: brightness(.27) saturate(.72); }
+  31% { filter: brightness(.5) saturate(.86); }
+  100% { filter: brightness(1) saturate(1); }
+}
+@keyframes studio-reflection {
+  from { filter: brightness(.2) blur(2px); }
+  to { filter: brightness(.77) blur(2px); }
+}
+@keyframes show-schedule { from { opacity: 0; } to { opacity: 1; } }
+@keyframes neon-sign {
+  0% { opacity: 0; filter: brightness(.55); }
+  31% { opacity: .75; filter: brightness(1.34); }
+  46% { opacity: .3; filter: brightness(.72); }
+  62% { opacity: .91; filter: brightness(1.24); }
+  75% { opacity: .71; filter: brightness(.94); }
+  100% { opacity: 1; filter: brightness(1) drop-shadow(0 0 .15cqw #d3ebff30); }
+}
+@keyframes neon-button {
+  0% { opacity: .46; filter: brightness(.62); }
+  27% { opacity: .97; filter: brightness(1.38); }
+  46% { opacity: .58; filter: brightness(.76); }
+  68% { opacity: 1; filter: brightness(1.32); }
+  100% { opacity: 1; filter: brightness(1.12) drop-shadow(0 0 .34cqw #ff54366b); }
+}
+@keyframes sign-glow {
+  0%, 100% { filter: brightness(1) drop-shadow(0 0 .15cqw #d3ebff30); }
+  50% { filter: brightness(1.065) drop-shadow(0 0 .62cqw #d3ebff91); }
+}
+@keyframes radio-glow {
+  0%, 100% { filter: brightness(1.12) drop-shadow(0 0 .34cqw #ff54366b); }
+  50% { filter: brightness(1.27) drop-shadow(0 0 .96cqw #ff6749c4); }
+}
+@keyframes string-on {
+  0% { filter: brightness(.19); }
+  32% { filter: brightness(.53); }
+  76% { filter: brightness(.91); }
+  100% { filter: brightness(1); }
+}
+@keyframes string-glow {
+  0%, 100% { filter: brightness(1); }
+  38% { filter: brightness(.8); }
+  68% { filter: brightness(1.2); }
+}
+@keyframes bulb-shine {
+  0%, 100% { opacity: .1; transform: scale(.85); }
+  21% { opacity: .88; transform: scale(1.16); }
+  44% { opacity: .14; transform: scale(.96); }
+  66% { opacity: 1; transform: scale(1.48); }
+  78% { opacity: .64; transform: scale(1.17); }
+}
+@keyframes bulb-dim {
+  0%, 100% { opacity: .76; }
+  21% { opacity: 0; }
+  44% { opacity: .62; }
+  66%, 78% { opacity: 0; }
+}
+@keyframes console-on {
+  from { opacity: 0; }
+  55% { opacity: .76; }
+  to { opacity: 1; }
+}
+@keyframes equalizer-meter {
+  0%, 100% { transform: scaleY(var(--meter-low)); opacity: .69; }
+  23% { transform: scaleY(var(--meter-peak)); opacity: 1; }
+  43% { transform: scaleY(.47); opacity: .87; }
+  72% { transform: scaleY(.79); opacity: .97; }
+}
+@keyframes fader-slide {
+  0%, 100% { transform: translate(0, 0); }
+  31% { transform: translate(var(--fader-up-x), var(--fader-up-y)); }
+  67% { transform: translate(var(--fader-down-x), var(--fader-down-y)); }
+}

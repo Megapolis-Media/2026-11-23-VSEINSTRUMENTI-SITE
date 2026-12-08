@@ -1,0 +1,56 @@
+/* The studio elements use the individual Figma layers and their original crops. */
+.studio-scene { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.scene-layer { position: absolute; overflow: hidden; }
+.scene-layer img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; max-width: none; }
+
+
+.layer-studio { left: 0.0000%; top: 0.0000%; width: 100.0000%; height: 100.0000%; }
+.layer-lights-left { left: 0.0000%; top: 0.0000%; width: 33.0208%; height: 26.6667%; }
+.layer-lights-left img { width: 302.84%; height: 375%; }
+.layer-lights-right { left: 65.9896%; top: 0.0000%; width: 34.0104%; height: 19.9074%; }
+.layer-lights-right img { left: -193.87%; width: 293.87%; height: 502.33%; }
+.layer-wave-left { left: 2.3438%; top: 23.0556%; width: 14.0625%; height: 16.5741%; }
+.layer-wave-left img { left: -16.67%; top: -139.11%; width: 711.11%; height: 603.35%; }
+.layer-wave-right { left: 91.7188%; top: 19.9074%; width: 8.2813%; height: 12.9630%; }
+.layer-wave-right img { left: -1107.55%; top: -153.57%; width: 1207.55%; height: 771.43%; }
+.layer-tree { left: 60.1042%; top: 11.2037%; width: 46.6643%; height: 85.4673%; }
+.layer-tree img { left: -94.17%; top: -3.67%; width: 207.34%; height: 113.21%; }
+.layer-desk { left: 0.0000%; top: 72.8704%; width: 71.3021%; height: 27.1296%; }
+.layer-desk img { top: -268.6%; width: 140.25%; height: 368.6%; }
+.layer-microphone { left: 0.0000%; top: 26.6667%; width: 34.4271%; height: 73.3333%; }
+.layer-microphone img { top: -36.36%; width: 290.47%; height: 136.36%; }
+.layer-mixer { left: 17.7083%; top: 64.9074%; width: 34.4271%; height: 35.0926%; }
+.layer-mixer img { left: -51.44%; top: -184.96%; width: 290.47%; height: 284.96%; }
+.layer-headphones { left: 0.0000%; top: 66.3889%; width: 26.0938%; height: 33.6111%; }
+.layer-headphones img { top: -197.52%; width: 383.23%; height: 297.52%; }
+.layer-gift-large { left: 81.8229%; top: 68.1176%; width: 16.8068%; height: 31.8824%; }
+.layer-gift-large img { left: -459.77%; top: -191.53%; width: 559.77%; height: 295.08%; }
+.layer-gift-red { left: 71.6667%; top: 75.6481%; width: 15.7104%; height: 25.4934%; }
+.layer-gift-red img { left: -426.48%; top: -268.6%; width: 598.13%; height: 368.6%; }
+.layer-gift-small { left: 81.8750%; top: 84.7222%; width: 10.5283%; height: 16.3773%; }
+.layer-gift-small img { left: -730.09%; top: -471.43%; width: 888.89%; height: 571.43%; }
+.layer-studio img { object-fit: cover; }
+@media (min-width: 721px) { .layer-studio-left, .layer-studio-center, .layer-studio-right { display: none; } }
+@media (max-width: 720px) {
+.studio-scene { isolation: isolate; }
+.layer-studio-left { left: -0.0000%; top: -0.0000%; width: 27.7470%; height: 100.3716%; }
+.layer-studio-left img { width: 495.05%; }
+.layer-studio-center { left: 27.7469%; top: 0.0000%; width: 54.5690%; height: 100.3716%; }
+.layer-studio-center img { left: -28.77%; width: 142.45%; }
+.layer-studio-right { left: 82.3160%; top: 0.0000%; width: 17.5731%; height: 100.3716%; }
+.layer-studio-right img { left: -941.67%; width: 1041.67%; }
+.layer-lights-left { left: -0.0000%; top: -0.0000%; width: 56.8813%; height: 14.6045%; }
+.layer-lights-right { left: 43.0078%; top: 0.0000%; width: 56.8813%; height: 10.5855%; }
+.layer-wave-left { left: 0.0000%; top: 37.0930%; width: 24.9723%; height: 9.3576%; }
+.layer-wave-right { left: 84.6745%; top: 37.7873%; width: 14.7059%; height: 7.3188%; }
+.layer-tree { left: 24.9722%; top: 45.5912%; width: 82.3159%; height: 47.9284%; }
+.layer-gift-large { left: 76.4587%; top: 82.1086%; width: 26.8221%; height: 16.1460%; }
+.layer-gift-red { left: 62.3733%; top: 86.3035%; width: 25.2069%; height: 12.9736%; }
+.layer-gift-small { left: 78.2621%; top: 91.0415%; width: 15.7233%; height: 7.7872%; }
+.studio-scene :is(.layer-desk, .layer-microphone, .layer-mixer, .layer-headphones) { z-index: 1; }
+.layer-desk { left: -14.7985%; top: 88.7662%; width: 96.1895%; height: 11.6361%; }
+.layer-microphone { left: -4.1264%; top: 62.4020%; width: 58.1973%; height: 39.4133%; }
+.layer-mixer { left: 14.7983%; top: 83.6430%; width: 49.9445%; height: 16.1861%; }
+.layer-headphones { left: -2.4285%; top: 87.1146%; width: 32.3715%; height: 13.2570%; }
+.layer-studio { display: none; }
+}
