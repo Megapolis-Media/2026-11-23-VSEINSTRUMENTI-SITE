@@ -1,0 +1,280 @@
+"""Offline Russian captions from a Windows DirectShow audio input."""
+
+import ctypes
+import functools
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import threading
+import time
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+
+APP_DIR = Path(__file__).resolve().parent
+MODEL_DIRNAME = "vosk-model-small-ru-0.22"
+SAMPLE_RATE = 16000
+FRAME_BYTES = 1600
+NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+DIRECTSHOW_LINE = re.compile(r'^\[dshow[^\]]*\]\s*(.*)$')
+AUDIO_LINE = re.compile(r'^"(.*)" \(audio\)$')
+ALTERNATIVE_LINE = re.compile(r'^Alternative name "(.*)"$')
+
+
+def _reference_dir():
+    override = os.environ.get("VIFM_DEPENDENCIES_DIR") or os.environ.get("VIFM_TRANSCRIPT_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
+    local = APP_DIR.parent / "dependencies"
+    return local if local.is_dir() else APP_DIR.parent.parent / "Transcript"
+
+
+def _ffmpeg():
+    for candidate in (APP_DIR / "ffmpeg.exe", _reference_dir() / "ffmpeg.exe"):
+        if candidate.is_file():
+            return str(candidate)
+    installed = shutil.which("ffmpeg")
+    if installed:
+        return installed
+    raise RuntimeError("FFmpeg не найден. Запустите портативную сборку или установите FFmpeg с DirectShow.")
+
+
+def _windows_only():
+    if os.name != "nt":
+        raise RuntimeError("Захват аудио через DirectShow доступен в Windows.")
+
+
+def list_devices():
+    """Return capture inputs addressed by their DirectShow alternate names."""
+    _windows_only()
+    try:
+        probe = subprocess.run(
+            [_ffmpeg(), "-hide_banner", "-nostdin", "-f", "dshow", "-list_devices", "true", "-i", "dummy"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            creationflags=NO_CONSOLE,
+            check=False,
+            timeout=5,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Windows не ответила на запрос списка аудиоустройств.") from exc
+    except OSError as exc:
+        raise RuntimeError("Не удалось запустить FFmpeg для поиска аудиоустройств.") from exc
+
+    listing = probe.stderr.decode("utf-8", errors="replace")
+    if "Unknown input format" in listing or "Unknown device format" in listing:
+        raise RuntimeError("В этой сборке FFmpeg отсутствует поддержка DirectShow.")
+
+    devices = []
+    previous_audio = None
+    for line in listing.splitlines():
+        message = DIRECTSHOW_LINE.match(line)
+        if not message:
+            continue
+        description = message.group(1).strip()
+        alternate = ALTERNATIVE_LINE.fullmatch(description)
+        if alternate and previous_audio is not None:
+            previous_audio["id"] = alternate.group(1)
+        previous_audio = None
+
+        audio = AUDIO_LINE.fullmatch(description)
+        if audio:
+            name = audio.group(1)
+            previous_audio = {"id": name, "name": name}
+            devices.append(previous_audio)
+    return list({device["id"]: device for device in devices}.values())
+
+
+def _find_vosk():
+    reference = _reference_dir()
+    candidates = (
+        APP_DIR / "native" / "vosk" / "libvosk.dll",
+        reference / "native" / "vosk" / "libvosk.dll",
+        reference / ".venv" / "Lib" / "site-packages" / "vosk" / "libvosk.dll",
+    )
+    library = next((candidate for candidate in candidates if candidate.is_file()), None)
+    if library is None:
+        raise RuntimeError("Библиотека Vosk не найдена. Проверьте содержимое портативной сборки.")
+    model = next((root / MODEL_DIRNAME for root in (APP_DIR, reference)
+                  if (root / MODEL_DIRNAME / "am" / "final.mdl").is_file()), None)
+    if model is None:
+        raise RuntimeError("Русская модель Vosk не найдена. Проверьте содержимое портативной сборки.")
+    return library, model
+
+
+@functools.lru_cache(maxsize=1)
+def _load_vosk(library_path):
+    try:
+        with os.add_dll_directory(str(library_path.parent)):
+            lib = ctypes.CDLL(str(library_path))
+        pointer = ctypes.c_void_p
+        char_pointer = ctypes.c_char_p
+        prototypes = (
+            ("set_log_level", None, (ctypes.c_int,)),
+            ("model_new", pointer, (char_pointer,)),
+            ("model_free", None, (pointer,)),
+            ("recognizer_new", pointer, (pointer, ctypes.c_float)),
+            ("recognizer_free", None, (pointer,)),
+            ("recognizer_accept_waveform", ctypes.c_int, (pointer, char_pointer, ctypes.c_int)),
+            ("recognizer_result", char_pointer, (pointer,)),
+            ("recognizer_partial_result", char_pointer, (pointer,)),
+            ("recognizer_final_result", char_pointer, (pointer,)),
+        )
+        for name, result, arguments in prototypes:
+            function = getattr(lib, "vosk_" + name)
+            function.argtypes = arguments
+            function.restype = result
+        lib.vosk_set_log_level(-1)
+        return lib
+    except (OSError, AttributeError) as exc:
+        raise RuntimeError("Не удалось загрузить Vosk. Проверьте DLL в папке native/vosk.") from exc
+
+
+def _model_location(path):
+    # The Windows model loader opens files through the native narrow-path API.
+    # An ASCII relative name also works when the portable app is in a Cyrillic directory.
+    try:
+        relative = os.path.relpath(path)
+    except ValueError:
+        relative = ""
+    if relative and relative.isascii():
+        return relative.encode("ascii")
+    try:
+        return str(path).encode("mbcs")
+    except UnicodeEncodeError as exc:
+        raise RuntimeError("Vosk не поддерживает символы в пути к модели. Запустите приложение из его папки.") from exc
+
+
+@contextmanager
+def _recognizer():
+    library_path, model_path = _find_vosk()
+    lib = _load_vosk(library_path)
+    model = lib.vosk_model_new(_model_location(model_path))
+    if not model:
+        raise RuntimeError("Не удалось открыть русскую модель Vosk.")
+    recognition = None
+    try:
+        recognition = lib.vosk_recognizer_new(model, SAMPLE_RATE)
+        if not recognition:
+            raise RuntimeError("Не удалось инициализировать распознавание Vosk.")
+        yield lib, recognition
+    finally:
+        if recognition:
+            lib.vosk_recognizer_free(recognition)
+        lib.vosk_model_free(model)
+
+
+def _pcm_frames(device, stop):
+    try:
+        process = subprocess.Popen(
+            [_ffmpeg(), "-nostdin", "-loglevel", "error", "-f", "dshow", "-audio_buffer_size", "60",
+             "-i", "audio=" + device, "-map", "0:a:0", "-ac", "1", "-ar", str(SAMPLE_RATE),
+             "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            creationflags=NO_CONSOLE,
+        )
+    except OSError as exc:
+        raise RuntimeError("Не удалось запустить захват звука через FFmpeg.") from exc
+
+    packets = queue.Queue(maxsize=32)
+    finished = threading.Event()
+
+    def put(frame):
+        while not finished.is_set():
+            try:
+                packets.put(frame, timeout=0.1)
+                return
+            except queue.Full:
+                continue
+
+    def read_pipe():
+        try:
+            while not finished.is_set():
+                frame = process.stdout.read(FRAME_BYTES)
+                if not frame:
+                    break
+                put(frame[:len(frame) // 2 * 2])
+        except OSError:
+            pass
+        finally:
+            put(None)
+
+    reader = threading.Thread(target=read_pipe, name="vifm-pcm-reader", daemon=True)
+    reader.start()
+    try:
+        deadline = time.monotonic() + 4
+        while not stop.is_set():
+            try:
+                frame = packets.get(timeout=0.1)
+            except queue.Empty:
+                if time.monotonic() > deadline:
+                    raise RuntimeError("Аудиоустройство не передаёт звук. Проверьте подключение и источник сигнала.")
+                continue
+            if stop.is_set():
+                break
+            if frame is None:
+                raise RuntimeError("Захват звука прерван. Проверьте, доступно ли выбранное аудиоустройство.")
+            if frame:
+                deadline = time.monotonic() + 4
+                yield frame
+    finally:
+        finished.set()
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        reader.join(timeout=1)
+        process.stdout.close()
+
+
+def _result(value, field):
+    return json.loads(value or b"{}").get(field, "")
+
+
+def recognize(device_id, stop, emit):
+    """Emit listening, changed partial text, final phrases, and peak levels in [0, 1]."""
+    _windows_only()
+    if stop.is_set():
+        return
+    if not any(device["id"] == device_id for device in list_devices()):
+        raise RuntimeError("Выбранное аудиоустройство недоступно. Обновите список входов.")
+    if stop.is_set():
+        return
+
+    with _recognizer() as (lib, recognition):
+        if stop.is_set():
+            return
+        with closing(_pcm_frames(device_id, stop)) as frames:
+            listening = False
+            last_partial = ""
+            next_level_at = 0.0
+            peak = 0
+            for frame in frames:
+                if not listening:
+                    emit("listening", "")
+                    listening = True
+                peak = max(peak, max(abs(value) for value in memoryview(frame).cast("h")))
+                now = time.monotonic()
+                if now >= next_level_at:
+                    emit("level", peak / 32768)
+                    peak = 0
+                    next_level_at = now + 0.1
+                accepted = lib.vosk_recognizer_accept_waveform(recognition, frame, len(frame))
+                if accepted < 0:
+                    raise RuntimeError("Vosk не смог обработать входной аудиосигнал.")
+                if accepted:
+                    emit("final", _result(lib.vosk_recognizer_result(recognition), "text"))
+                    last_partial = ""
+                    continue
+                partial = _result(lib.vosk_recognizer_partial_result(recognition), "partial")
+                if partial != last_partial:
+                    emit("partial", partial)
+                    last_partial = partial
+            if listening:
+                emit("final", _result(lib.vosk_recognizer_final_result(recognition), "text"))
