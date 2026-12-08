@@ -16,9 +16,12 @@
   --red: #e52325;
   --border: #9db0be80;
   --glow: 0 16px 50px #071521, 0 -14px 50px #175fa086;
+  --radio-dock-inset: clamp(10px, 2vw, 24px);
+  --radio-dock-clearance: calc(86px + max(var(--radio-dock-inset), env(safe-area-inset-bottom)));
   font: 450 18px/1.4 'VI Sans', Arial, sans-serif;
   background: var(--page);
   color: #fff;
+  scroll-padding-bottom: var(--radio-dock-clearance);
 }
 *, *::before, *::after { box-sizing: border-box; }
 body, h1, h2, h3, p, ul, blockquote { margin: 0; }
@@ -189,6 +192,41 @@ input::placeholder { color: #62798b; opacity: 1; }
   box-shadow: 0 0 .45em #ffede2;
 }
 .radio-status { position: absolute; width: min(76vw, 340px); left: 50%; transform: translateX(-50%); background: var(--edge); border-radius: 8px; padding: 8px; }
+.radio-dock {
+  position: fixed;
+  z-index: 20;
+  right: max(var(--radio-dock-inset), env(safe-area-inset-right));
+  bottom: max(var(--radio-dock-inset), env(safe-area-inset-bottom));
+  width: min(448px, calc(100% - max(var(--radio-dock-inset), env(safe-area-inset-left)) - max(var(--radio-dock-inset), env(safe-area-inset-right))));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: clamp(8px, 2vw, 24px);
+  padding: 12px clamp(12px, 1.8vw, 22px);
+  border: 1px solid var(--border);
+  border-radius: clamp(14px, 1.6vw, 21px);
+  background: linear-gradient(140deg, #0b1f33, #0a233a);
+  box-shadow: 0 10px 28px #061521b3;
+}
+.radio-dock-copy { line-height: 1.25; }
+.radio-dock-copy strong { font-size: clamp(16px, 1.5vw, 20px); font-weight: 600; }
+.radio-dock-copy p { margin-top: 3px; color: var(--soft); font-size: clamp(12px, 1.1vw, 15px); }
+.radio-dock .radio-button {
+  width: auto;
+  height: clamp(44px, 4vw, 52px);
+  gap: 8px;
+  padding: 0 clamp(8px, 1.35vw, 18px);
+  border-radius: 11px;
+  font-size: clamp(13px, 1.3vw, 17px);
+}
+.radio-dock .radio-button::before { inset: 2px; border-radius: 8px; }
+.radio-dock .radio-button::after { inset: 4px; border-radius: 7px; }
+.radio-dock .radio-play { position: relative; left: auto; width: 20px; height: 23px; }
+.radio-dock .radio-play img { position: absolute; top: 50%; left: 50%; height: 145%; transform: translate(-50%, -50%); }
+.radio-dock .radio-button .radio-play::after { height: 74%; }
+.radio-dock-status { position: absolute; right: 0; bottom: calc(100% + 8px); max-width: 100%; margin-top: 0; }
+.radio-dock-status:not(:empty) { padding: 8px 12px; border-radius: 8px; background: var(--edge); }
+.site-footer, body:has(.site-footer[hidden]) { padding-bottom: var(--radio-dock-clearance); }
 .replay-note { top: 36.8%; width: 36%; font-size: 1.27cqw; line-height: 1.4; color: var(--soft); }
 [data-phase="after"] .hero-brand { top: 11.204%; }
 [data-phase="after"] .hero-radio { top: 52.716%; }
@@ -302,6 +340,8 @@ input::placeholder { color: #62798b; opacity: 1; }
 .card-contact { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; font-size: 16px; font-weight: 600; }
 .greet-telemost { border-radius: 8px; }
 .greet-telemost:hover { opacity: .8; }
+.greet-telemost-link { text-decoration: underline; text-underline-offset: .15em; }
+.greet-telemost-link:hover { color: #fff; }
 .card-phone-number, .phone-copy { display: inline-flex; align-items: center; min-height: 28px; border-radius: 2px; }
 .phone-copy { justify-content: center; flex: 0 0 28px; padding: 0; border: 0; background: none; color: inherit; }
 .phone-copy-icon { position: relative; flex: 0 0 14px; height: 14px; opacity: .8; }

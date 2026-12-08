@@ -19,7 +19,7 @@ html:is([data-hero-intro="ready"], [data-hero-intro="playing"]) .hero .reflectio
   animation: studio-reflection calc(1.8s * var(--intro-pace)) both;
 }
 html[data-hero-intro="ready"] :is(.hero-brand, .hero-schedule, .replay-note, .hero-equalizer-lights) { opacity: 0; }
-html[data-hero-intro="ready"] .radio-button { opacity: .46; filter: brightness(.62); }
+html[data-hero-intro="ready"] .hero-radio .radio-button { opacity: .46; filter: brightness(.62); }
 
 html[data-hero-intro="playing"] :is(.hero-schedule, .replay-note) {
   animation: show-schedule calc(.85s * var(--intro-pace)) calc(1.05s * var(--intro-pace)) both;
@@ -31,13 +31,13 @@ html:is([data-hero-intro="playing"], [data-hero-intro="lit"]) .hero-brand {
   animation: neon-sign var(--neon-intro-duration) var(--neon-intro-delay) both,
     sign-glow 5s calc(var(--neon-intro-delay) + var(--neon-intro-duration)) ease-in-out infinite;
 }
-html:is([data-hero-intro="playing"], [data-hero-intro="lit"]) .radio-button {
+html:is([data-hero-intro="playing"], [data-hero-intro="lit"]) .hero-radio .radio-button {
   --neon-intro-duration: calc(1.08s * var(--intro-pace));
   --neon-intro-delay: calc(1.19s * var(--intro-pace));
   animation: neon-button var(--neon-intro-duration) var(--neon-intro-delay) both,
     radio-glow 5s calc(var(--neon-intro-delay) + var(--neon-intro-duration)) ease-in-out infinite;
 }
-html[data-hero-intro="playing"] .radio-button:focus-visible {
+html[data-hero-intro="playing"] .hero-radio .radio-button:focus-visible {
   opacity: 1 !important;
 }
 

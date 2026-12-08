@@ -15,7 +15,10 @@ export const defaults = {
   moderate: false,
   demoRadio: true,
   sections: Object.fromEntries(Object.keys(sections).map(key => [key, key !== 'archive'])),
-  links: Object.fromEntries(Object.keys(linkLabels).map(key => [key, ''])),
+  links: {
+    ...Object.fromEntries(Object.keys(linkLabels).map(key => [key, ''])),
+    stream: 'https://m7m128.hostingradio.ru:8074/vseinstrumentym7m128.mp3'
+  },
   text: {},
   images: {},
   quiz: {},

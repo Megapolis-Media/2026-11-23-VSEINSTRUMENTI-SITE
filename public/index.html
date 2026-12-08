@@ -68,11 +68,11 @@
         </div>
         <p class="replay-note" data-after hidden data-edit="replay-note">Праздничный эфир состоялся 22 декабря, но новогоднее настроение продолжается! Слушай любимую музыку, поздравления и самые яркие моменты новогодней трансляции!</p>
         <div class="hero-radio">
-          <button type="button" id="radio-button" class="radio-button" aria-pressed="false">
+          <button type="button" id="radio-button" class="radio-button" data-radio-toggle aria-pressed="false">
             <picture class="radio-play"><source media="(max-width: 720px)" srcset="/assets/vi/play-mobile.svg"><img src="/assets/vi/play.svg" alt=""></picture>
             <span data-edit="radio-play">Слушать радио</span>
           </button>
-          <p class="radio-status feedback" id="radio-status" role="status" hidden></p>
+          <p class="radio-status feedback" id="radio-status" aria-hidden="true" hidden></p>
           <audio id="radio" preload="none"></audio>
         </div>
       </div>
@@ -128,7 +128,7 @@
         <article class="action-card panel greet">
           <img class="card-art" src="/assets/vi/greet.png" data-image="greet-card" alt="" decoding="async">
           <h3 data-edit="greet-title">Передавай приветы</h3>
-          <p data-edit="greet-copy">Поздравляй коллег в чате Яндекс Телемост</p>
+          <p data-edit="greet-copy">Поздравляй коллег в чате <a class="greet-telemost-link" href="https://telemost.360.yandex.ru/join#b9e64c48-121f-49c2-a96d-e3eeb3ce05fb" target="_blank" rel="noopener noreferrer">Яндекс Телемост</a></p>
           <a class="social greet-telemost" href="https://telemost.360.yandex.ru/join#b9e64c48-121f-49c2-a96d-e3eeb3ce05fb" target="_blank" rel="noopener noreferrer" aria-label="Открыть встречу в Яндекс Телемосте"><img src="/assets/vi/telemost.svg" alt=""></a>
         </article>
         <span class="background-branch branch-by-cards" aria-hidden="true"></span>
@@ -209,5 +209,16 @@
       <picture class="studio-logo"><source media="(max-width: 720px)" srcset="/assets/vi/megapolis-mobile.svg" data-replay-src="/assets/vi/megapolis-after-mobile.svg"><img src="/assets/vi/megapolis.svg" data-replay-src="/assets/vi/megapolis-after.svg" data-image="megapolis-logo" alt="Мегаполис Медиа"></picture>
     </div>
   </footer>
+  <aside class="radio-dock panel" aria-label="Радио ВИ.FM">
+    <div class="radio-dock-copy">
+      <strong>ВИ.FM</strong>
+      <p data-edit="radio-slogan">Вместе в Новый год!</p>
+    </div>
+    <button type="button" class="radio-button" id="radio-dock-button" data-radio-toggle aria-pressed="false">
+      <picture class="radio-play"><img src="/assets/vi/play.svg" alt=""></picture>
+      <span data-edit="radio-play">Слушать радио</span>
+    </button>
+    <p class="radio-dock-status feedback" id="radio-dock-status" role="status"></p>
+  </aside>
 </body>
 </html>

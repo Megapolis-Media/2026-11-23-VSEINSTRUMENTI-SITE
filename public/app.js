@@ -27,6 +27,8 @@ export async function api(path, method = 'GET', data) {
   return result
 }
 
+const textLines = text => text.split('\n').flatMap((line, index) => index ? [document.createElement('br'), line] : [line])
+
 function applySettings(config) {
   document.body.dataset.phase = config.phase
   all('[data-section], [data-main], [data-after]').forEach(element => {
@@ -38,11 +40,13 @@ function applySettings(config) {
   all('[data-edit]').forEach(element => {
     const text = config.text[element.dataset.edit]
     if (!text) return
-    if (element.hasAttribute('data-link') || !text.includes('\n')) element.textContent = text
-    else {
-      const fragments = text.split('\n').flatMap((line, index) => index ? [document.createElement('br'), line] : [line])
-      element.replaceChildren(...fragments)
-    }
+    const inlineLink = element.querySelector('.greet-telemost-link')
+    const linkStart = inlineLink ? text.indexOf(inlineLink.textContent) : -1
+    if (linkStart >= 0) {
+      const linkEnd = linkStart + inlineLink.textContent.length
+      element.replaceChildren(...textLines(text.slice(0, linkStart)), inlineLink, ...textLines(text.slice(linkEnd)))
+    } else if (element.hasAttribute('data-link') || !text.includes('\n')) element.textContent = text
+    else element.replaceChildren(...textLines(text))
     if (element.matches('.phone')) element.href = 'tel:' + text.replace(/[^\d+]/g, '')
   })
   document.querySelector('.header-phone-icon').href = document.querySelector('.header-phone').href
@@ -119,16 +123,23 @@ function setupPhoneCopy() {
 
 function setupRadio(config) {
   const audio = get('radio')
-  const button = get('radio-button')
-  const status = get('radio-status')
-  const label = button.querySelector('span').textContent
+  const buttons = all('[data-radio-toggle]')
+  const heroStatus = get('radio-status')
+  const dockStatus = get('radio-dock-status')
   const source = config.links.stream || (config.demoRadio ? '/demo-radio.wav' : '')
   audio.loop = !config.links.stream && config.demoRadio
+  const showStatus = (message = '', error = false) => {
+    feedback(heroStatus, message, error)
+    dockStatus.textContent = message
+    dockStatus.toggleAttribute('data-error', error)
+  }
   const render = (playing, busy = false) => {
-    button.setAttribute('aria-pressed', String(playing))
-    button.setAttribute('aria-busy', String(busy))
-    if (playing || busy) button.setAttribute('aria-label', label + ' — остановить')
-    else button.removeAttribute('aria-label')
+    for (const button of buttons) {
+      button.setAttribute('aria-pressed', String(playing))
+      button.setAttribute('aria-busy', String(busy))
+      if (playing || busy) button.setAttribute('aria-label', button.textContent.trim() + ' — остановить')
+      else button.removeAttribute('aria-label')
+    }
   }
   let playback = 0
   const stop = () => {
@@ -138,29 +149,29 @@ function setupRadio(config) {
     audio.removeAttribute('src')
     audio.load()
     render(false)
-    feedback(status)
+    showStatus()
   }
   const failure = () => {
     stop()
-    feedback(status, 'Радио не подключилось. Нажми «Слушать радио», чтобы попробовать ещё раз.', true)
+    showStatus('Радио не подключилось. Нажми «Слушать радио», чтобы попробовать ещё раз.', true)
   }
   audio.addEventListener('playing', () => {
     if (audio.paused || !audio.hasAttribute('src')) return
     render(true)
-    feedback(status)
+    showStatus()
   })
   audio.addEventListener('pause', () => { if (audio.paused) stop() })
   audio.addEventListener('ended', () => { if (audio.ended) stop() })
   audio.addEventListener('error', () => { if (audio.error && audio.hasAttribute('src')) failure() })
-  button.addEventListener('click', async () => {
+  async function toggleRadio() {
     if (audio.hasAttribute('src')) return stop()
     if (!source) {
-      feedback(status, 'Радиопоток пока недоступен.', true)
+      showStatus('Радиопоток пока недоступен.', true)
       return
     }
     const request = ++playback
     audio.src = source
-    feedback(status)
+    showStatus()
     render(false, true)
     try {
       await audio.play()
@@ -169,7 +180,8 @@ function setupRadio(config) {
       if (error.name === 'AbortError') stop()
       else failure()
     }
-  })
+  }
+  for (const button of buttons) button.addEventListener('click', toggleRadio)
   return { audio, stop }
 }
 
