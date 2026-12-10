@@ -1,4 +1,4 @@
-import { defaults, linkLabels } from './settings.js'
+import { linkLabels } from './settings.js'
 
 const get = id => document.getElementById(id)
 const linksForm = get('links-form')
@@ -37,8 +37,7 @@ function linkField(key, label) {
   field.autocomplete = 'off'
   field.spellcheck = false
   field.maxLength = 2048
-  if (key === 'facecast') field.placeholder = 'Вставьте ссылку на эфир'
-  else if (['advent', 'telemost'].includes(key)) field.placeholder = defaults.links[key]
+  field.placeholder = key === 'facecast' ? 'Вставьте ссылку на эфир' : 'Вставьте ссылку'
   const wrapper = node('label', label)
   wrapper.append(field)
   return wrapper
