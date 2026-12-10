@@ -7,7 +7,8 @@ ENV NODE_ENV=production \
     PORT=3026 \
     VI_DATA_DIR=/app/data
 
-COPY package.json ./
+COPY package.json pnpm-lock.yaml ./
+RUN corepack enable && pnpm install --prod --frozen-lockfile --ignore-scripts
 COPY scripts/dev.mjs ./scripts/
 COPY server/ ./server/
 COPY public/ ./public/

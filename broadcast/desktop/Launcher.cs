@@ -12,9 +12,9 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: AssemblyTitle("ВИ.FM Студия")]
-[assembly: AssemblyDescription("Локальная панель и окна эфира ВИ.FM")]
-[assembly: AssemblyProduct("ВИ.FM Студия")]
+[assembly: AssemblyTitle("ВИ FM Студия")]
+[assembly: AssemblyDescription("Локальная панель и окна эфира ВИ FM")]
+[assembly: AssemblyProduct("ВИ FM Студия")]
 [assembly: AssemblyVersion("1.1.2.0")]
 
 internal static class Program
@@ -84,7 +84,7 @@ internal static class Program
         catch (Exception error)
         {
             if (headless) Console.Error.WriteLine(error.Message);
-            else MessageBox.Show(error.Message, "ВИ.FM Студия", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            else MessageBox.Show(error.Message, "ВИ FM Студия", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }

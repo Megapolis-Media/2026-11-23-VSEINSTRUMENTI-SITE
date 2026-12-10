@@ -17,14 +17,22 @@ const feedback = (element, message = '', error = false) => {
   element.toggleAttribute('data-error', error)
 }
 
-export async function api(path, method = 'GET', data) {
+export async function api(path, method = 'GET', data, signal) {
   const response = await fetch('/api/' + path, {
-    method,
+    method, signal,
     ...(data && { body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } })
   })
   const result = await response.json()
   if (!response.ok) throw new Error(result.error || 'Попробуй ещё раз.')
   return result
+}
+
+async function loadConfig() {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 1200)
+  try { return await api('config', 'GET', undefined, controller.signal) }
+  catch { return { ...defaults, links: { ...defaults.links, facecast: '' } } }
+  finally { clearTimeout(timeout) }
 }
 
 const textLines = text => text.split('\n').flatMap((line, index) => index ? [document.createElement('br'), line] : [line])
@@ -63,8 +71,13 @@ function applySettings(config) {
   all('[data-image]').forEach(element => {
     const source = config.images[element.dataset.image]
     if (!source) return
-    element.src = source
-    element.parentElement.querySelectorAll('source').forEach(sourceElement => { sourceElement.srcset = source })
+    if (element.hasAttribute('data-src')) {
+      element.dataset.src = source
+    } else if (source !== element.getAttribute('src')) {
+      element.removeAttribute('srcset')
+      element.src = source
+      element.parentElement.querySelectorAll('source').forEach(sourceElement => { sourceElement.srcset = source })
+    }
   })
   all('[data-link]').forEach(element => {
     const link = config.links[element.dataset.link]
@@ -192,47 +205,13 @@ function setupRadio(config) {
 }
 
 function setupVideo(config, radio) {
-  if (!config.sections.video) return
-  const startsAt = Date.parse(get('video-start').dateTime)
-  const replay = config.phase === 'after'
   const url = config.links.facecast
-  const countdown = get('video-countdown')
-  const remaining = get('video-remaining')
-  const open = get('video-open')
-  const status = get('video-status')
-  const secondsLeft = () => replay ? 0 : Math.max(0, Math.ceil((startsAt - Date.now()) / 1000))
-  const updateCountdown = () => {
-    const seconds = secondsLeft()
-    countdown.hidden = seconds === 0
-    if (!seconds) return false
-    remaining.textContent = [
-      Math.floor(seconds / 86400), Math.floor(seconds / 3600) % 24,
-      Math.floor(seconds / 60) % 60, seconds % 60
-    ]
-      .map(value => String(value).padStart(2, '0')).join(':')
-    return true
-  }
-  let countdownTimer
-  if (updateCountdown()) countdownTimer = setInterval(() => {
-    if (updateCountdown()) return
-    clearInterval(countdownTimer)
-    feedback(status)
-  }, 1000)
-  open.hidden = false
-  open.addEventListener('click', () => {
-    if (secondsLeft()) return feedback(status, 'Трансляция откроется с началом эфира.')
-    if (!url) return feedback(status, replay ? 'Запись пока недоступна.' : 'Трансляция пока не подключена.')
-    clearInterval(countdownTimer)
-    feedback(status)
-    showFacecast(url, radio)
-  })
-}
-
-function showFacecast(url, radio) {
+  if (!config.sections.video || !url) return
   const frame = document.createElement('iframe')
-  frame.title = 'Видеоэфир ВИ.FM · Facecast'
+  frame.title = 'Видеоэфир ВИ FM · Facecast'
   frame.allow = 'autoplay; fullscreen; picture-in-picture'
   frame.allowFullscreen = true
+  frame.loading = 'lazy'
   frame.src = url
   const origin = new URL(url).origin
   window.addEventListener('message', event => {
@@ -245,7 +224,37 @@ function showFacecast(url, radio) {
     if (['play', 'playing', 'onplay', 'video_play', 'player:play'].includes(name)) radio.stop()
   })
   get('video-slot').replaceChildren(frame)
-  frame.focus({ preventScroll: true })
+}
+
+function setupSupport(enabled) {
+  if (!enabled) return
+  const trigger = get('support-trigger')
+  const dialog = get('support-dialog')
+  const status = get('support-status')
+  const stylesheet = document.createElement('link')
+  stylesheet.rel = 'stylesheet'
+  stylesheet.href = '/support.css'
+  document.head.append(stylesheet)
+  let widget
+  let opening = 0
+  trigger.hidden = false
+  trigger.addEventListener('click', async () => {
+    if (dialog.open) return
+    dialog.showModal()
+    const currentOpening = ++opening
+    try {
+      if (!widget) {
+        feedback(status, 'Открываем техподдержку…')
+        const { attachSupport } = await import('./support-widget.js')
+        widget ??= attachSupport(dialog)
+      }
+      if (dialog.open && currentOpening === opening) await widget.open()
+    } catch {
+      if (dialog.open && currentOpening === opening) {
+        feedback(status, 'Не удалось открыть техподдержку. Закройте окно и попробуйте ещё раз.', true)
+      }
+    }
+  })
 }
 
 function setupMusic(config) {
@@ -447,12 +456,13 @@ function setupArchive(config, radio) {
 }
 
 setupPhoneCopy()
-const config = await api('config').catch(() => defaults)
+const config = await loadConfig()
 applySettings(config)
+setupSupport(config.supportEnabled)
 void playHeroIntro()
-setupSectionEffects()
 const radio = setupRadio(config)
 setupVideo(config, radio)
+setupSectionEffects()
 setupMusic(config)
 setupChat(config)
 setupArchive(config, radio)

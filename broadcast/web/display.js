@@ -231,18 +231,6 @@ function renderNominee(nominee, index) {
     photo.hidden = false;
   }
 
-  const details = card.querySelector(".nominee__details");
-  const firstDetail = nominee.details?.find(({ label, text }) => label || text);
-  if (firstDetail) {
-    const { label, text } = firstDetail;
-    const title = details.querySelector("dt");
-    const value = details.querySelector("dd");
-    title.textContent = label;
-    title.hidden = !label;
-    value.textContent = text;
-    value.hidden = !text;
-    details.hidden = false;
-  }
   return card;
 }
 
@@ -281,10 +269,6 @@ function nominees() {
 
     active = fromTemplate("#nomination-template");
     active.querySelector(".nomination__title").textContent = nomination.category;
-    const page = active.querySelector(".nomination__page");
-    page.textContent = `${nomination.page} / ${nomination.pageCount}`;
-    page.setAttribute("aria-label", `Страница ${nomination.page} из ${nomination.pageCount}`);
-    page.hidden = nomination.pageCount <= 1;
 
     const count = nomination.nominees.length;
     const columns = count <= 3 ? count : Math.ceil(count / 2);
@@ -351,7 +335,7 @@ function digits() {
 function playCaptionDemo(update, variant) {
   const phrases = [
     "Добрый вечер, коллеги! Сегодня вспоминаем самые яркие моменты года и знакомимся с героями нашего эфира.",
-    "В студии ВИ.FM уже готовы истории команд, которые весь год помогали друг другу и радовали клиентов.",
+    "В студии ВИ FM уже готовы истории команд, которые весь год помогали друг другу и радовали клиентов.",
     "Через несколько минут мы объявим имена номинантов. Спасибо всем, кто присоединился к новогоднему эфиру!",
   ].map(phrase => phrase.split(" "));
   const wordIntervals = [235, 190, 280, 220, 310];
@@ -377,7 +361,7 @@ function playCaptionDemo(update, variant) {
     setTimeout(advance, delay);
   }
 
-  document.title = `ВИ.FM — Тест бегущей строки · Вариант ${variant}`;
+  document.title = `ВИ FM — Тест бегущей строки · Вариант ${variant}`;
   stage.querySelector(".caption__brand").textContent = "ТЕСТ";
   advance();
 }

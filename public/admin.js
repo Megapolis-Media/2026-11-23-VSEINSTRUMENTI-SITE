@@ -1,215 +1,304 @@
-import { linkLabels, sections } from './settings.js'
-import { quizFields } from './quiz.js'
+import { defaults, linkLabels } from './settings.js'
 
 const get = id => document.getElementById(id)
-const form = get('admin-form')
-const status = get('admin-status')
-const archive = get('admin-archive')
-let settings
+const linksForm = get('links-form')
+const chatForm = get('chat-form')
+const logout = get('logout')
+const time = new Intl.DateTimeFormat('ru', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short' })
+let currentSettings
 
-function node(tag, text, className) {
+function node(tag, value = '', className = '') {
   const element = document.createElement(tag)
-  if (text) element.textContent = text
+  element.textContent = value
   if (className) element.className = className
   return element
 }
 
-function notice(message, error = false) {
-  status.textContent = message
-  status.hidden = !message
-  status.toggleAttribute('data-error', error)
+function notice(element, message = '', error = false) {
+  element.textContent = message
+  element.toggleAttribute('data-error', error)
 }
 
 async function api(path, method = 'GET', data) {
-  const file = data instanceof File
   const response = await fetch('/api/admin/' + path, {
     method,
-    ...(data && {
-      body: file ? data : JSON.stringify(data),
-      headers: { 'Content-Type': file ? data.type : 'application/json' }
-    })
+    ...(data && { body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } })
   })
+  if (response.status === 401) window.location.reload()
   const result = await response.json()
-  if (!response.ok) throw new Error(result.error)
+  if (!response.ok) throw new Error(result.error || 'Повторите попытку.')
   return result
 }
 
-function labelField(label, options = {}) {
-  const { value = '', name, type = 'text', placeholder = '', required = false } = options
-  const input = node(type === 'textarea' ? 'textarea' : 'input')
-  if (type !== 'textarea') input.type = type
-  input.name = name || ''
-  input.value = value
-  input.placeholder = placeholder
-  input.required = required
-  const wrapper = node('label')
-  if (type === 'checkbox') {
-    input.checked = Boolean(value)
-    wrapper.className = 'check'
-    wrapper.append(input, label)
-  } else wrapper.append(label, input)
+function linkField(key, label) {
+  const field = node('input')
+  field.name = key
+  field.inputMode = 'url'
+  field.autocomplete = 'off'
+  field.spellcheck = false
+  field.maxLength = 2048
+  if (key === 'facecast') field.placeholder = 'Вставьте ссылку на эфир'
+  else if (['advent', 'telemost'].includes(key)) field.placeholder = defaults.links[key]
+  const wrapper = node('label', label)
+  wrapper.append(field)
   return wrapper
 }
 
-function upload(target, accept, label) {
-  const picker = node('input', '', 'admin-file')
-  picker.type = 'file'
-  picker.accept = accept
-  picker.setAttribute('aria-label', label)
-  picker.addEventListener('change', async () => {
-    const file = picker.files[0]
-    if (!file) return
-    picker.disabled = true
-    try {
-      const result = await api('upload', 'POST', file)
-      target.value = result.url
-      notice('Файл загружен. Сохрани настройки, чтобы применить его.')
-    } catch (error) {
-      notice(error.message, true)
-    } finally {
-      picker.disabled = false
+function setupTabs() {
+  const tabs = [...document.querySelectorAll('.admin-tabs [role="tab"]')]
+  const panelId = tab => tab.getAttribute('aria-controls')
+  const currentTab = () => tabs.find(tab => '#' + panelId(tab) === window.location.hash) ?? tabs[0]
+
+  function show(tab) {
+    for (const item of tabs) {
+      const selected = item === tab
+      item.setAttribute('aria-selected', String(selected))
+      item.tabIndex = selected ? 0 : -1
+      get(panelId(item)).hidden = !selected
     }
+  }
+
+  function select(tab) {
+    const hash = '#' + panelId(tab)
+    if (window.location.hash !== hash) history.replaceState(null, '', hash)
+    show(tab)
+  }
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => select(tab))
+    tab.addEventListener('keydown', event => {
+      const last = tabs.length - 1
+      const next = {
+        ArrowLeft: index === 0 ? last : index - 1,
+        ArrowRight: index === last ? 0 : index + 1,
+        Home: 0,
+        End: last
+      }[event.key]
+      if (typeof next !== 'number') return
+      event.preventDefault()
+      select(tabs[next])
+      tabs[next].focus()
+    })
   })
-  return picker
+  window.addEventListener('hashchange', () => show(currentTab()))
+  show(currentTab())
 }
 
-function control(label, action) {
-  const button = node('button', label, 'button button-white')
+function setupPhase(initialPhase) {
+  const panel = get('phase')
+  const actions = get('phase-actions')
+  const buttons = [...actions.querySelectorAll('button')]
+  const status = get('phase-notice')
+  const holdDuration = 1200
+  let currentPhase
+  let hold
+  let saving = false
+  actions.style.setProperty('--phase-hold-duration', holdDuration + 'ms')
+
+  function show(phase) {
+    currentPhase = phase === 'after' ? 'after' : 'main'
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.phase === currentPhase))
+    const active = buttons.find(button => button.dataset.phase === currentPhase)
+    get('phase-status').textContent = 'Сейчас на сайте · ' + active.textContent
+  }
+
+  function cancel() {
+    if (!hold) return
+    clearTimeout(hold.timer)
+    delete hold.button.dataset.holding
+    hold = undefined
+  }
+
+  function start(button, input) {
+    if (hold || saving || button.dataset.phase === currentPhase) return
+    notice(status)
+    button.dataset.holding = ''
+    const timer = setTimeout(async () => {
+      cancel()
+      if (panel.hidden) return
+      saving = true
+      buttons.forEach(item => item.setAttribute('aria-disabled', 'true'))
+      try {
+        const settings = await api('settings', 'PUT', { phase: button.dataset.phase })
+        show(settings.phase)
+        notice(status, 'Режим применён.')
+      } catch (error) {
+        notice(status, error.message, true)
+      } finally {
+        saving = false
+        buttons.forEach(item => item.removeAttribute('aria-disabled'))
+      }
+    }, holdDuration)
+    hold = { button, input, timer }
+  }
+
+  function cancelInput(input) {
+    if (hold?.input === input) cancel()
+  }
+
+  for (const button of buttons) {
+    button.addEventListener('pointerdown', event => {
+      if (event.isPrimary && event.button === 0) start(button, event.pointerId)
+    })
+    button.addEventListener('pointerleave', event => cancelInput(event.pointerId))
+    button.addEventListener('lostpointercapture', event => cancelInput(event.pointerId))
+    button.addEventListener('pointermove', event => {
+      if (hold?.input !== event.pointerId) return
+      const { left, right, top, bottom } = button.getBoundingClientRect()
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) cancel()
+    })
+    button.addEventListener('contextmenu', event => event.preventDefault())
+    button.addEventListener('keydown', event => {
+      if (event.key !== ' ' && event.key !== 'Enter') return
+      event.preventDefault()
+      if (!event.repeat) start(button, event.key)
+    })
+    button.addEventListener('blur', () => { if (hold?.button === button) cancel() })
+  }
+  for (const type of ['pointerup', 'pointercancel']) {
+    window.addEventListener(type, event => cancelInput(event.pointerId))
+  }
+  window.addEventListener('keyup', event => cancelInput(event.key))
+  window.addEventListener('keydown', event => { if (event.key === 'Escape') cancel() })
+  window.addEventListener('blur', cancel)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel() })
+  show(initialPhase)
+}
+
+function applyLinks(settings) {
+  for (const key of Object.keys(linkLabels)) linksForm.elements[key].value = settings.links[key] ?? ''
+}
+
+function applyChatSettings(settings) {
+  chatForm.elements.chatOpen.checked = settings.chatOpen
+  chatForm.elements.moderate.checked = settings.moderate
+}
+
+function settingsForm(form, read, display, success) {
+  form.addEventListener('submit', async event => {
+    event.preventDefault()
+    const controls = [...form.elements]
+    const status = form.querySelector('.admin-notice')
+    const changes = read()
+    notice(status)
+    controls.forEach(control => { control.disabled = true })
+    try {
+      display(await api('settings', 'PUT', changes))
+      notice(status, success)
+    } catch (error) {
+      notice(status, error.message, true)
+    } finally {
+      controls.forEach(control => { control.disabled = false })
+    }
+  })
+}
+
+function control(label, className = 'admin-button') {
+  const button = node('button', label, className)
   button.type = 'button'
-  button.addEventListener('click', action)
   return button
 }
 
-function recordFields(record = { title: '', url: '', visible: true }) {
-  if (archive.children.length >= 40) return notice('Можно добавить до 40 записей.', true)
-  const row = node('div', '', 'record-settings')
-  const source = labelField('Ссылка на запись', { value: record.url, name: 'record-url', required: true })
-  row.append(labelField('Название записи', { value: record.title, name: 'record-title', required: true }), source,
-    upload(source.querySelector('input'), 'audio/mpeg,audio/mp4,audio/wav,audio/ogg', 'Загрузить аудиозапись'),
-    labelField('Показывать запись', { value: record.visible, name: 'record-visible', type: 'checkbox' }))
-  const actions = node('div', '', 'admin-actions')
-  actions.append(
-    control('Выше', () => row.previousElementSibling?.before(row)),
-    control('Ниже', () => row.nextElementSibling?.after(row)),
-    control('Убрать', () => row.remove())
-  )
-  row.append(actions)
-  archive.append(row)
-}
-
-function pageCopy(element) {
-  const copy = element.cloneNode(true)
-  copy.querySelectorAll('br').forEach(line => line.replaceWith(line.classList.contains('mobile-copy-break') ? '' : '\n'))
-  return copy.textContent.trim()
-}
-
-function buildForm(page) {
-  for (const key of ['phase', 'chatOpen', 'moderate', 'demoRadio']) {
-    const field = form.elements[key]
-    if (field.type === 'checkbox') field.checked = settings[key]
-    else field.value = settings[key]
-  }
-  for (const [key, label] of Object.entries(sections)) {
-    get('admin-sections').append(labelField(label, { name: 'section-' + key, type: 'checkbox', value: settings.sections[key] }))
-  }
-  for (const [key, label] of Object.entries(linkLabels)) {
-    get('admin-links').append(labelField(label, { name: 'link-' + key, value: settings.links[key] }))
-  }
-  const copy = Object.fromEntries([...page.querySelectorAll('[data-edit], [data-placeholder]')].map(element =>
-    [element.dataset.edit || element.dataset.placeholder, element.placeholder || pageCopy(element)]
-  ))
-  Object.assign(copy, {
-    'chat-welcome': 'Вместе в Новый год!', 'chat-reply': 'Ответить', 'chat-remove': 'Удалить',
-    'music-success': 'Спасибо! Твоя заявка отправлена. Музыкальные желания будем исполнять в прямом эфире 22 декабря.'
-  })
-  for (const [key, placeholder] of Object.entries(copy)) {
-    get('admin-text').append(labelField(placeholder, {
-      name: 'text-' + key, type: 'textarea', value: settings.text[key]
-    }))
-  }
-  const images = new Map([...page.querySelectorAll('[data-image]')].map(element =>
-    [element.dataset.image, element.getAttribute('src')]
-  ))
-  for (const [key, placeholder] of images) {
-    const wrapper = node('div')
-    const field = labelField(key, { name: 'image-' + key, placeholder, value: settings.images[key] })
-    wrapper.append(field, upload(field.querySelector('input'), 'image/png,image/jpeg,image/webp,image/avif', 'Загрузить ' + key))
-    get('admin-images').append(wrapper)
-  }
-  for (const [key, placeholder] of Object.entries(quizFields)) {
-    get('admin-quiz').append(labelField(placeholder, {
-      name: 'quiz-' + key, type: 'textarea', value: settings.quiz[key]
-    }))
-  }
-  settings.archive.forEach(recordFields)
-  form.hidden = false
-}
-
-const time = new Intl.DateTimeFormat('ru', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short' })
-function records(data) {
+function renderChat({ messages }) {
   const list = get('admin-chat')
-  list.replaceChildren(...data.messages.map(message => {
-    const li = node('li')
-    li.append(node('strong', message.name), node('p', message.message),
-      node('small', time.format(new Date(message.created)) + (message.approved ? '' : ' · на модерации')))
+  const items = messages.map(message => {
+    const item = node('li')
+    const entry = node('div', '', 'admin-chat-entry')
+    const details = node('div', '', 'admin-message-heading')
+    details.append(node('strong', message.name), node('small', time.format(new Date(message.created))))
+    if (!message.approved) details.append(node('span', 'На модерации', 'admin-pending'))
+    entry.append(details, node('p', message.message))
+
     const actions = node('div', '', 'admin-actions')
-    const change = async method => {
-      try {
-        await api('chat/' + message.id, method)
-        records(await api('state'))
-      } catch (error) {
-        notice(error.message, true)
-      }
+    const approve = control('Одобрить')
+    const remove = control('Удалить', 'admin-button admin-button-danger')
+    if (!message.approved) {
+      approve.addEventListener('click', () => changeChat(message.id, 'PATCH'))
+      actions.append(approve)
     }
-    if (!message.approved) actions.append(control('Одобрить', () => change('PATCH')))
-    actions.append(control('Удалить', () => change('DELETE')))
-    li.append(actions)
-    return li
-  }))
-  if (!list.children.length) list.append(node('li', 'Сообщений пока нет.'))
-  get('sheets-status').textContent = data.sheetsConnected ? 'Синхронизация с Google Таблицей включена.' : 'Заявки сохраняются в локальной базе.'
-  get('admin-music').replaceChildren(...data.music.map(entry => node('li',
-    time.format(new Date(entry.created)) + ' · ' + entry.song + (data.sheetsConnected && !entry.synced ? ' · ожидает синхронизации' : ''))))
+    remove.addEventListener('click', () => changeChat(message.id, 'DELETE'))
+    actions.append(remove)
+    item.append(entry, actions)
+    return item
+  })
+  list.replaceChildren(...(items.length ? items : [node('li', 'Сообщений пока нет.', 'admin-muted')]))
 }
 
-form.addEventListener('submit', async event => {
-  event.preventDefault()
-  const fields = new FormData(form)
-  const checked = key => fields.has(key)
-  const group = prefix => Object.fromEntries([...fields.entries()]
-    .filter(([key, value]) => key.startsWith(prefix) && value.trim())
-    .map(([key, value]) => [key.slice(prefix.length), value]))
-  const submit = form.querySelector('[type="submit"]')
-  submit.disabled = true
+function renderMusic({ music, sheetsConnected }) {
+  get('sheets-status').textContent = sheetsConnected
+    ? 'Синхронизация с Google Таблицей включена.'
+    : 'Заявки сохраняются в локальной базе.'
+  get('sync-column').hidden = !sheetsConnected
+  const rows = music.map(entry => {
+    const row = node('tr')
+    row.append(node('td', time.format(new Date(entry.created))), node('td', entry.song))
+    if (sheetsConnected) row.append(node('td', entry.synced ? 'Отправлено' : 'Ожидает отправки'))
+    return row
+  })
+  if (!rows.length) {
+    const row = node('tr', '', 'admin-muted')
+    const cell = node('td', 'Заявок пока нет.')
+    cell.colSpan = sheetsConnected ? 3 : 2
+    row.append(cell)
+    rows.push(row)
+  }
+  get('admin-music').replaceChildren(...rows)
+}
+
+async function refresh(controls, status, render, change) {
+  controls.forEach(button => { button.disabled = true })
+  notice(status)
   try {
-    settings = await api('settings', 'PUT', {
-      phase: fields.get('phase'),
-      chatOpen: checked('chatOpen'), moderate: checked('moderate'), demoRadio: checked('demoRadio'),
-      sections: Object.fromEntries(Object.keys(sections).map(key => [key, checked('section-' + key)])),
-      links: group('link-'), text: group('text-'), images: group('image-'), quiz: group('quiz-'),
-      archive: [...archive.children].map(row => ({
-        title: row.querySelector('[name="record-title"]').value,
-        url: row.querySelector('[name="record-url"]').value,
-        visible: row.querySelector('[name="record-visible"]').checked
-      }))
-    })
-    notice('Настройки сохранены.')
+    if (change) await change()
+    render(await api('state'))
   } catch (error) {
-    notice(error.message, true)
+    notice(status, error.message, true)
   } finally {
-    submit.disabled = false
+    controls.forEach(button => { button.disabled = false })
+  }
+}
+
+function changeChat(id, method) {
+  const buttons = [get('refresh-chat'), ...get('admin-chat').querySelectorAll('button')]
+  return refresh(buttons, get('chat-status'), renderChat, id && (() => api('chat/' + id, method)))
+}
+
+get('refresh-chat').addEventListener('click', () => changeChat())
+get('refresh-music').addEventListener('click', event => refresh([event.currentTarget], get('music-status'), renderMusic))
+logout.addEventListener('click', async () => {
+  logout.disabled = true
+  try {
+    await api('logout', 'POST')
+    window.location.reload()
+  } catch (error) {
+    notice(get('admin-status'), error.message, true)
+    logout.disabled = false
   }
 })
-get('add-record').addEventListener('click', () => recordFields())
-get('refresh-data').addEventListener('click', async () => {
-  try { records(await api('state')) } catch (error) { notice(error.message, true) }
-})
+
+settingsForm(linksForm, () => ({
+  links: Object.fromEntries([...new FormData(linksForm)].filter(([key, value]) => value.trim() !== currentSettings.links[key]))
+}), settings => {
+  currentSettings.links = settings.links
+  applyLinks(settings)
+}, 'Ссылки сохранены.')
+settingsForm(chatForm, () => ({
+  chatOpen: chatForm.elements.chatOpen.checked,
+  moderate: chatForm.elements.moderate.checked
+}), applyChatSettings, 'Настройки чата сохранены.')
 
 try {
-  const [data, markup] = await Promise.all([api('state'), fetch('/').then(response => response.text())])
-  settings = data.settings
-  buildForm(new DOMParser().parseFromString(markup, 'text/html'))
-  records(data)
+  const data = await api('state')
+  currentSettings = data.settings
+  get('admin-links').append(...Object.entries(linkLabels).map(([key, label]) => linkField(key, label)))
+  setupTabs()
+  setupPhase(currentSettings.phase)
+  applyLinks(currentSettings)
+  applyChatSettings(currentSettings)
+  renderChat(data)
+  renderMusic(data)
+  notice(get('admin-status'))
+  get('admin-content').hidden = false
 } catch (error) {
-  notice(error.message, true)
+  notice(get('admin-status'), error.message, true)
 }

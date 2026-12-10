@@ -1,4 +1,4 @@
-"""Loopback controls and optional read-only LAN displays for ВИ.FM."""
+"""Loopback controls and optional read-only LAN displays for ВИ FM."""
 
 import argparse
 import base64
@@ -10,7 +10,9 @@ import json
 import os
 import re
 import sys
+import tempfile
 import threading
+import unicodedata
 import uuid
 from contextlib import ExitStack
 from http import HTTPStatus
@@ -19,6 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import audio
+from nominee_import import normalize_photo_id, parse_workbook
 
 
 ROOT = Path(__file__).resolve().parent
@@ -26,6 +29,9 @@ WEB = ROOT / "web"
 LOOPBACK = "127.0.0.1"
 MAX_PHOTO = 8 * 1024 * 1024
 MAX_REQUEST = 11 * 1024 * 1024
+MAX_WORKBOOK = 5 * 1024 * 1024
+MAX_IMPORT_MANIFEST = 2 * 1024 * 1024
+MAX_IMPORT = 1024 * 1024 * 1024
 PHOTO_NAME = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp)")
 TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -60,6 +66,28 @@ def field(value, name, limit, required=False):
     return value
 
 
+def legacy_name_parts(name):
+    parts = name.split()
+    if not parts:
+        return "", ""
+    patronymic_endings = ("ович", "евич", "овна", "евна", "ична", "инична")
+    if len(parts) == 3:
+        if parts[1].casefold().endswith(patronymic_endings):
+            return parts[0], parts[2]
+        if parts[2].casefold().endswith(patronymic_endings):
+            return parts[1], parts[0]
+    return parts[0], " ".join(parts[1:])
+
+
+def normalize_nominee(nominee):
+    first, last = legacy_name_parts(nominee["name"])
+    return {"firstName": first, "lastName": last, **nominee}
+
+
+def nominee_block(nominee):
+    return nominee.get("block") or nominee["category"]
+
+
 def photo_bytes(value):
     if not isinstance(value, str):
         raise ActionError("Выберите фото в формате JPG, PNG или WebP.")
@@ -69,13 +97,77 @@ def photo_bytes(value):
         raise ActionError("Не удалось прочитать фото.") from None
     if len(data) > MAX_PHOTO:
         raise ActionError("Размер фото должен быть до 8 МБ.")
+    return data, photo_extension(data)
+
+
+def photo_extension(data):
     if data.startswith(b"\xff\xd8\xff"):
-        return data, "jpg"
+        return "jpg"
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return data, "png"
+        return "png"
     if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
-        return data, "webp"
+        return "webp"
     raise ActionError("Выберите фото в формате JPG, PNG или WebP.")
+
+
+def block_key(name):
+    return unicodedata.normalize("NFC", name.strip()).casefold()
+
+
+def import_photo_files(photos):
+    if not isinstance(photos, list) or not 1 <= len(photos) <= 5000:
+        raise ActionError("Выберите папку с пронумерованными фотографиями.")
+    files = []
+    for photo in photos:
+        if not isinstance(photo, dict):
+            raise ActionError("Не удалось прочитать список фотографий.")
+        path = field(photo.get("path"), "Путь к фотографии", 340, required=True)
+        parts = path.split("/")
+        size = photo.get("size")
+        filename = re.fullmatch(r"([0-9]+)\.(?:jpe?g|png|webp)", parts[-1], re.IGNORECASE)
+        if (len(parts) != 3 or any(part in ("", ".", "..") or "\\" in part for part in parts)
+                or not filename or type(size) is not int or size < 0):
+            raise ActionError(f"Недопустимый файл «{path}».")
+        try:
+            key = (block_key(parts[1]), normalize_photo_id(filename[1]))
+        except ValueError as exc:
+            raise ActionError(f"Недопустимый ID фотографии «{path}».") from exc
+        files.append((path, size, key))
+    return files
+
+
+def import_plan(workbook, files):
+    if not 0 < len(workbook) <= MAX_WORKBOOK:
+        raise ActionError("Выберите Excel-файл .xlsx размером до 5 МБ.")
+    try:
+        rows = parse_workbook(workbook)
+    except ValueError as exc:
+        raise ActionError(str(exc)) from exc
+    photos_by_id = {}
+    for index, (_, _, key) in enumerate(files):
+        photos_by_id.setdefault(key, []).append(index)
+    matches = []
+    errors = []
+    for row in rows:
+        key = (block_key(row["block"]), row["photoId"])
+        choices = photos_by_id.get(key, [])
+        label = f'Строка {row["row"]} · ФОТО/{row["block"]}/{row["photoId"]}'
+        if not choices:
+            errors.append(f"{label} · фото не найдено.")
+        elif len(choices) > 1:
+            errors.append(f"{label} · найдено несколько файлов.")
+        elif not 0 < files[choices[0]][1] <= MAX_PHOTO:
+            errors.append(f"{label} · размер фото должен быть от 1 байта до 8 МБ.")
+        else:
+            matches.append(choices[0])
+    if errors:
+        lines = errors[:12]
+        if len(errors) > len(lines):
+            lines.append(f"Ещё ошибок: {len(errors) - len(lines)}.")
+        raise ActionError("\n".join(lines))
+    if sum(files[index][1] for index in matches) + len(workbook) + MAX_IMPORT_MANIFEST + 4 > MAX_IMPORT:
+        raise ActionError("Для одного импорта общий объём должен быть до 1 ГБ.")
+    return rows, matches
 
 
 def atomic_write(path, data):
@@ -96,7 +188,7 @@ class Studio:
             catalog = json.loads(self.catalog_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             catalog = {}
-        self.nominees = catalog.get("nominees", [])
+        self.set_catalog([normalize_nominee(nominee) for nominee in catalog.get("nominees", [])])
         self.preferred_device = catalog.get("device", "")
         variant = catalog.get("captionVariant")
         if type(variant) is not int or variant not in CAPTION_VARIANTS:
@@ -128,6 +220,19 @@ class Studio:
         self.version += 1
         self.condition.notify_all()
 
+    def set_catalog(self, nominees):
+        self.nominees = nominees
+        blocks = {}
+        for nominee in nominees:
+            subdivisions = blocks.setdefault(nominee_block(nominee), {})
+            subdivisions.setdefault(nominee["category"], []).append(nominee)
+        self.nomination_pages = {
+            block: [(category, people[start : start + NOMINEES_PER_PAGE])
+                    for category, people in subdivisions.items()
+                    for start in range(0, len(people), NOMINEES_PER_PAGE)]
+            for block, subdivisions in blocks.items()
+        }
+
     def snapshot(self, *, display_only=False):
         with self.condition:
             state = dict(version=self.version, nomination=self.nomination, digits=self.digits,
@@ -136,6 +241,7 @@ class Studio:
                 state["caption"] = {field: self.caption[field] for field in DISPLAY_CAPTION_FIELDS}
             else:
                 state.update(nominees=self.nominees, nomineesPerPage=NOMINEES_PER_PAGE,
+                             nominationBlocks={block: len(pages) for block, pages in self.nomination_pages.items()},
                              preferredDevice=self.preferred_device)
             return copy.deepcopy(state)
 
@@ -179,7 +285,14 @@ class Studio:
     def save_nominee(self, form):
         id_ = form.get("id")
         existing = self.find_nominee(id_) if id_ else None
-        details = form.get("details", [])
+        if "firstName" in form or "lastName" in form:
+            first = field(form.get("firstName", ""), "Имя", 45, required=True)
+            last = field(form.get("lastName", ""), "Фамилия", 45, required=True)
+            name = f"{first} {last}"
+        else:
+            name = field(form.get("name", ""), "Имя и фамилия", 90, required=True)
+            first, last = legacy_name_parts(name)
+        details = form.get("details", existing.get("details", []) if existing else [])
         if not isinstance(details, list) or len(details) > 8:
             raise ActionError("В карточке может быть до восьми дополнительных строк.")
         values = []
@@ -191,10 +304,15 @@ class Studio:
             if label or content:
                 values.append({"label": label, "text": content})
         nominee = dict(id=existing["id"] if existing else uuid.uuid4().hex,
-                       name=field(form.get("name", ""), "ФИО", 90, required=True),
-                       category=field(form.get("category", ""), "Блок номинаций", 85, required=True),
+                       name=name, firstName=first, lastName=last,
+                       category=field(form.get("category", ""), "Подразделение", 85, required=True),
                        role=field(form.get("role", ""), "Должность", 120),
                        details=values, photo=existing["photo"] if existing else "")
+        block = field(form.get("block", existing.get("block", "") if existing else ""), "Блок", 85)
+        if block:
+            nominee["block"] = block
+        if existing and "photoId" in existing:
+            nominee["photoId"] = existing["photoId"]
         upload = form.get("photoData")
         uploaded = None
         if upload:
@@ -217,26 +335,71 @@ class Studio:
             if uploaded:
                 self.clean_photo(nominee["photo"])
             raise
-        self.nominees = updated
+        self.set_catalog(updated)
         if existing and existing["photo"] != nominee["photo"]:
             self.clean_photo(existing["photo"])
         return nominee["id"]
 
-    def show_nomination(self, category, page, *, after_delete=False):
-        nominees = [item for item in self.nominees if item["category"] == category]
-        page_count = (len(nominees) + NOMINEES_PER_PAGE - 1) // NOMINEES_PER_PAGE
+    def import_nominees(self, rows, photos):
+        with self.condition:
+            if self.closed:
+                raise ActionError("Студия завершает работу.", HTTPStatus.SERVICE_UNAVAILABLE)
+            existing = {item["photoId"]: item for item in self.nominees if "photoId" in item}
+            new_records = []
+            inserted = []
+            replaced = []
+            try:
+                for row, photo in zip(rows, photos, strict=True):
+                    previous = existing.get(row["photoId"])
+                    target = self.media / photo.name
+                    photo.replace(target)
+                    inserted.append(target)
+                    new_records.append({
+                        **(previous or {}),
+                        "id": previous["id"] if previous else uuid.uuid4().hex,
+                        "name": f'{row["firstName"]} {row["lastName"]}',
+                        "firstName": row["firstName"], "lastName": row["lastName"],
+                        "block": row["block"], "category": row["category"],
+                        "role": row["role"] or (previous.get("role", "") if previous else ""),
+                        "photoId": row["photoId"], "photo": f"/media/{target.name}",
+                    })
+                    if previous:
+                        replaced.append(previous["photo"])
+                ids = {row["photoId"] for row in rows}
+                updated = [item for item in self.nominees if item.get("photoId") not in ids] + new_records
+                self.persist(updated, self.preferred_device)
+            except (ActionError, OSError) as exc:
+                for target in inserted:
+                    self.clean_photo(f"/media/{target.name}")
+                if isinstance(exc, ActionError):
+                    raise
+                raise ActionError("Не удалось сохранить фотографии.", HTTPStatus.INTERNAL_SERVER_ERROR) from exc
+            self.set_catalog(updated)
+            for photo in replaced:
+                self.clean_photo(photo)
+            self.changed()
+            return {"state": self.snapshot(), "imported": len(rows)}
+
+    def show_nomination(self, block, page, *, after_delete=False):
+        pages = self.nomination_pages.get(block, [])
+        page_count = len(pages)
         if after_delete:
             if not page_count:
                 self.hide_nomination()
                 return
             page = min(page, page_count)
         elif not page_count:
-            raise ActionError("Блок номинаций не найден.", HTTPStatus.NOT_FOUND)
+            raise ActionError("Блок не найден.", HTTPStatus.NOT_FOUND)
         elif type(page) is not int or not 1 <= page <= page_count:
             raise ActionError(f"Выберите страницу от 1 до {page_count}.")
-        start = (page - 1) * NOMINEES_PER_PAGE
-        self.set_nomination(dict(category=category, page=page, pageCount=page_count,
-                                 nominees=nominees[start : start + NOMINEES_PER_PAGE]))
+        category, nominees = pages[page - 1]
+        visible_nominees = [
+            dict(id=item["id"], name=" ".join(filter(None, (item["firstName"], item["lastName"]))),
+                 role=item["role"], photo=item["photo"])
+            for item in nominees
+        ]
+        self.set_nomination(dict(block=block, category=category, page=page, pageCount=page_count,
+                                 nominees=visible_nominees))
 
     def set_nomination(self, nomination):
         previous = self.nomination
@@ -252,11 +415,11 @@ class Studio:
         nominee = self.find_nominee(id_)
         updated = [item for item in self.nominees if item is not nominee]
         self.persist(updated, self.preferred_device)
-        self.nominees = updated
+        self.set_catalog(updated)
         live = self.nomination
-        if live and (live["category"] == nominee["category"] or
+        if live and (live["block"] == nominee_block(nominee) or
                      any(item["id"] == id_ for item in live["nominees"])):
-            self.show_nomination(live["category"], live["page"], after_delete=True)
+            self.show_nomination(live["block"], live["page"], after_delete=True)
         self.clean_photo(nominee["photo"])
 
     def start_capture(self, device):
@@ -333,8 +496,8 @@ class Studio:
             elif command == "nominee.save":
                 saved = self.save_nominee(form)
             elif command == "nominee.show":
-                category = field(form.get("category", ""), "Блок номинаций", 85, required=True)
-                self.show_nomination(category, form.get("page", 1))
+                block = field(form.get("block", form.get("category", "")), "Блок", 85, required=True)
+                self.show_nomination(block, form.get("page", 1))
             elif command == "nominee.hide":
                 self.hide_nomination()
             elif command == "nominee.delete":
@@ -474,10 +637,13 @@ class Request(BaseHTTPRequestHandler):
         if origin is not None and origin not in origins:
             self.send_json({"error": "Запрос отклонён."}, HTTPStatus.FORBIDDEN)
             return
-        if self.path != "/api/action":
+        if self.path not in ("/api/action", "/api/nominees/import"):
             self.send_json({"error": "Страница не найдена."}, HTTPStatus.NOT_FOUND)
             return
         try:
+            if self.path == "/api/nominees/import":
+                self.send_json(self.receive_import())
+                return
             if self.headers.get_content_type() != "application/json":
                 raise ActionError("Ожидается запрос JSON.", HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
             length = int(self.headers.get("Content-Length", "0"))
@@ -487,11 +653,72 @@ class Request(BaseHTTPRequestHandler):
             form = json.loads(self.rfile.read(length))
             if not isinstance(form, dict):
                 raise ActionError("Некорректный запрос.")
-            self.send_json(self.server.studio.action(form))
+            if form.get("action") == "nominee.import.plan":
+                encoded = form.get("workbook")
+                if not isinstance(encoded, str):
+                    raise ActionError("Выберите Excel-файл .xlsx.")
+                workbook = base64.b64decode(encoded, validate=True)
+                files = import_photo_files(form.get("photos"))
+                _, matches = import_plan(workbook, files)
+                self.send_json({"matches": matches})
+            else:
+                self.send_json(self.server.studio.action(form))
         except ActionError as exc:
             self.send_json({"error": str(exc)}, exc.status)
         except ValueError:
             self.send_json({"error": "Некорректный запрос."}, HTTPStatus.BAD_REQUEST)
+
+    def read_import_bytes(self, length):
+        data = self.rfile.read(length)
+        if len(data) != length:
+            raise ActionError("Загрузка прервалась. Выберите файлы и повторите импорт.")
+        return data
+
+    def receive_import(self):
+        if self.headers.get_content_type() != "application/octet-stream":
+            raise ActionError("Неподдерживаемый формат импорта.", HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 4 < length <= MAX_IMPORT:
+            raise ActionError("Недопустимый размер загрузки.", HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        self.connection.settimeout(30)
+        # A length-prefixed JSON manifest, followed by the workbook and the selected files.
+        manifest_size = int.from_bytes(self.read_import_bytes(4), "big")
+        if not 0 < manifest_size <= min(MAX_IMPORT_MANIFEST, length - 4):
+            raise ActionError("Некорректный список файлов.")
+        manifest = json.loads(self.read_import_bytes(manifest_size))
+        if not isinstance(manifest, dict):
+            raise ActionError("Некорректный список файлов.")
+        workbook_size = manifest.get("workbookSize")
+        files = import_photo_files(manifest.get("photos"))
+        if (type(workbook_size) is not int or not 0 < workbook_size <= MAX_WORKBOOK or
+                4 + manifest_size + workbook_size + sum(size for _, size, _ in files) != length):
+            raise ActionError("Размер файлов не совпадает с заявленным.")
+        rows, matches = import_plan(self.read_import_bytes(workbook_size), files)
+        if len(matches) != len(files):
+            raise ActionError("В загрузке есть лишние фотографии. Повторите импорт.")
+
+        studio = self.server.studio
+        try:
+            with tempfile.TemporaryDirectory(prefix="import-", dir=studio.catalog_path.parent) as directory:
+                staged = []
+                first_error = ""
+                for path, size, _ in files:
+                    data = self.read_import_bytes(size)
+                    if first_error:
+                        continue
+                    try:
+                        extension = photo_extension(data)
+                    except ActionError:
+                        first_error = f"Не удалось прочитать фото «{path}». Подойдут JPG, PNG или WebP."
+                        continue
+                    target = Path(directory) / f"{uuid.uuid4().hex}.{extension}"
+                    target.write_bytes(data)
+                    staged.append(target)
+                if first_error:
+                    raise ActionError(first_error)
+                return studio.import_nominees(rows, [staged[index] for index in matches])
+        except OSError as exc:
+            raise ActionError("Не удалось записать файлы импорта.", HTTPStatus.INTERNAL_SERVER_ERROR) from exc
 
     def events(self):
         self.close_connection = True

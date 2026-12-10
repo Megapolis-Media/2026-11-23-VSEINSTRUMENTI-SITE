@@ -1,6 +1,4 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { readSettings, saveSettings, validText } from './store.mjs'
 
 const visitorId = /^[a-f0-9-]{36}$/
@@ -17,20 +15,20 @@ export function problem(status, message) {
   return Object.assign(new Error(message), { status })
 }
 
-async function body(request, limit = 1024 * 1024) {
+async function body(request, limit) {
   let size = 0
   const chunks = []
   for await (const chunk of request) {
     size += chunk.length
-    if (size > limit) throw problem(413, 'Файл или сообщение слишком большое.')
+    if (size > limit) throw problem(413, 'Запрос слишком большой.')
     chunks.push(chunk)
   }
   return Buffer.concat(chunks)
 }
 
-async function input(request) {
+async function input(request, limit = 1024 * 1024) {
   if (!request.headers['content-type']?.startsWith('application/json')) throw problem(415, 'Ожидаются данные JSON.')
-  const bytes = await body(request)
+  const bytes = await body(request, limit)
   try {
     const value = JSON.parse(bytes)
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error()
@@ -42,7 +40,9 @@ async function input(request) {
 
 function verifyOrigin(request) {
   const origin = request.headers.origin
-  if (origin && new URL(origin).host !== request.headers.host) throw problem(403, 'Запрос с другого сайта отклонён.')
+  if (!origin) return
+  const parsed = URL.parse(origin)
+  if (!parsed || parsed.host !== request.headers.host) throw problem(403, 'Запрос с другого сайта отклонён.')
 }
 
 function visitor(request, response) {
@@ -52,17 +52,6 @@ function visitor(request, response) {
   const secure = request.socket.encrypted ? '; Secure' : ''
   response.setHeader('Set-Cookie', `vi_visitor=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`)
   return id
-}
-
-export function authorized(request) {
-  const password = process.env.ADMIN_PASSWORD
-  if (!password) return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)
-  const value = request.headers.authorization
-  if (!value?.startsWith('Basic ')) return false
-  const credentials = Buffer.from(value.slice(6), 'base64').toString()
-  const supplied = Buffer.from(credentials.slice(credentials.indexOf(':') + 1))
-  const expected = Buffer.from(password)
-  return supplied.length === expected.length && timingSafeEqual(supplied, expected)
 }
 
 const publicChat = `
@@ -108,7 +97,7 @@ function syncQueue(db) {
   }
 }
 
-export function createApi(db, uploads) {
+export function createApi(db, auth, { supportEnabled = false } = {}) {
   const sync = syncQueue(db)
   if (process.env.SHEETS_WEBHOOK_URL) setInterval(sync, 30_000).unref()
 
@@ -119,7 +108,7 @@ export function createApi(db, uploads) {
     const settings = readSettings(db)
     if (method !== 'GET') verifyOrigin(request)
     if (path === '/api/config' && method === 'GET') {
-      return json(response, { ...settings, chatOpen: settings.chatOpen && Date.now() < chatEnd })
+      return json(response, { ...settings, chatOpen: settings.chatOpen && Date.now() < chatEnd, supportEnabled })
     }
     if (path === '/api/music' && method === 'POST') {
       if (!settings.sections.music || settings.phase === 'after') throw problem(403, 'Приём музыкальных заявок завершён.')
@@ -162,10 +151,17 @@ export function createApi(db, uploads) {
       return json(response, { messages: publicMessages(db, id, settings) })
     }
     if (!path.startsWith(adminPrefix)) throw problem(404, 'Страница не найдена.')
-    if (!authorized(request)) {
-      response.setHeader('WWW-Authenticate', 'Basic realm="VI.FM"')
-      throw problem(401, 'Требуется доступ организатора.')
+    if (path === '/api/admin/login' && method === 'POST') {
+      const status = auth.signIn(request, response, await input(request, 8 * 1024))
+      if (status === 429) throw problem(status, 'Слишком много попыток. Попробуйте через минуту.')
+      if (status === 401) throw problem(status, 'Неверный пароль.')
+      return json(response, { ok: true })
     }
+    if (path === '/api/admin/logout' && method === 'POST') {
+      auth.signOut(request, response)
+      return json(response, { ok: true })
+    }
+    if (!auth.authorized(request)) throw problem(401, 'Требуется вход в админку.')
     if (path === '/api/admin/state' && method === 'GET') {
       const messages = db.prepare('SELECT id, name, message, created, approved FROM chat ORDER BY approved ASC, id DESC LIMIT 200').all()
       const music = db.prepare('SELECT created, song, synced FROM music ORDER BY created DESC LIMIT 200').all()
@@ -180,20 +176,6 @@ export function createApi(db, uploads) {
       const query = method === 'PATCH' ? 'UPDATE chat SET approved = 1 WHERE id = ?' : 'DELETE FROM chat WHERE id = ?'
       db.prepare(query).run(id)
       return json(response, { ok: true })
-    }
-    if (path === '/api/admin/upload' && method === 'POST') {
-      const types = {
-        'image/png': 'png', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/avif': 'avif',
-        'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'audio/wav': 'wav'
-      }
-      const extension = types[request.headers['content-type']]
-      if (!extension) throw problem(415, 'Выбери изображение PNG, JPEG, WebP, AVIF или запись MP3, M4A, OGG, WAV.')
-      const bytes = await body(request, 64 * 1024 * 1024)
-      if (!bytes.length) throw problem(400, 'Файл пуст.')
-      const filename = randomUUID() + '.' + extension
-      await mkdir(uploads, { recursive: true })
-      await writeFile(join(uploads, filename), bytes, { flag: 'wx' })
-      return json(response, { url: '/media/' + filename }, 201)
     }
     throw problem(404, 'Страница не найдена.')
   }

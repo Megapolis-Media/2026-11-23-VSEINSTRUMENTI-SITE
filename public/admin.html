@@ -4,42 +4,86 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>Настройки эфира · ВИ.FM</title>
+  <meta name="theme-color" content="#091825">
+  <title>Админка эфира · ВИ FM</title>
+  <link rel="icon" href="/assets/vi/vi-header.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/admin.css">
   <script type="module" src="/admin.js"></script>
 </head>
-<body>
-  <main class="admin container">
-    <header><h1>Настройки эфира ВИ.FM</h1><a class="button button-white" href="/">Открыть сайт</a></header>
-    <p class="admin-status feedback" id="admin-status" role="status" hidden></p>
-    <form id="admin-form" hidden>
-      <details open><summary>Режим и блоки</summary>
-        <div class="admin-fields">
-          <label>Состояние сайта<select name="phase"><option value="main">Основное</option><option value="after">После эфира</option></select></label>
-          <label class="check"><input name="chatOpen" type="checkbox"> Принимать сообщения чата</label>
-          <label class="check"><input name="moderate" type="checkbox"> Премодерация чата</label>
-          <label class="check"><input name="demoRadio" type="checkbox"> Тестовая мелодия, пока не задана ссылка на поток</label>
-          <div class="admin-sections" id="admin-sections"></div>
+<body class="admin-page">
+  <main class="admin-shell">
+    <header class="admin-header">
+      <a class="admin-brand" href="/"><img src="/assets/vi/vi-header.svg" alt="ВсеИнструменты.ру"></a>
+      <div class="admin-actions">
+        <a class="admin-site-link" href="/">Открыть сайт <span aria-hidden="true">↗</span></a>
+        <button class="admin-button" id="logout" type="button">Выйти</button>
+      </div>
+    </header>
+    <div class="admin-title">
+      <p class="admin-brand-name">ВИ FM</p>
+      <h1>Админка эфира</h1>
+    </div>
+    <p class="admin-notice" id="admin-status" role="status">Загружаем настройки…</p>
+    <div id="admin-content" hidden>
+      <div class="admin-tabs" role="tablist" aria-label="Разделы админки">
+        <button type="button" role="tab" id="tab-phase" aria-controls="phase" aria-selected="true">Режим сайта</button>
+        <button type="button" role="tab" id="tab-links" aria-controls="links" aria-selected="false" tabindex="-1">Ссылки</button>
+        <button type="button" role="tab" id="tab-chat" aria-controls="chat" aria-selected="false" tabindex="-1">Модерация чата</button>
+        <button type="button" role="tab" id="tab-music" aria-controls="music" aria-selected="false" tabindex="-1">Музыкальные заявки</button>
+      </div>
+      <section class="admin-panel" id="phase" role="tabpanel" aria-labelledby="tab-phase" tabindex="0">
+        <p id="phase-status" class="admin-current-phase" role="status"></p>
+        <p id="phase-help" class="admin-muted">Удерживайте кнопку нужного режима до подтверждения.</p>
+        <div class="phase-actions" id="phase-actions">
+          <button type="button" class="admin-button phase-button" data-phase="main" aria-pressed="false" aria-describedby="phase-help">Промо</button>
+          <button type="button" class="admin-button phase-button" data-phase="after" aria-pressed="false" aria-describedby="phase-help">После эфира</button>
         </div>
-      </details>
-      <details><summary>Плееры и ссылки</summary><div class="admin-fields" id="admin-links"></div></details>
-      <details><summary>Тексты страницы</summary><div class="admin-fields" id="admin-text"></div></details>
-      <details><summary>Изображения</summary><div class="admin-fields" id="admin-images"></div></details>
-      <details><summary>Вопросы и результаты теста</summary><div class="admin-fields" id="admin-quiz"></div></details>
-      <details><summary>Аудиоархив</summary>
-        <div class="admin-fields"><div id="admin-archive"></div><button class="button button-white" id="add-record" type="button">Добавить запись</button></div>
-      </details>
-      <div class="admin-save"><button class="button" type="submit">Сохранить настройки</button></div>
-    </form>
-    <section class="admin-data">
-      <h2>Модерация чата</h2>
-      <button class="button button-white" type="button" id="refresh-data">Обновить список</button>
-      <ul id="admin-chat"></ul>
-      <h2>Музыкальные заявки</h2>
-      <p id="sheets-status"></p>
-      <ul id="admin-music"></ul>
-    </section>
+        <p class="admin-notice" id="phase-notice" role="status"></p>
+      </section>
+      <section class="admin-panel" id="links" role="tabpanel" aria-labelledby="tab-links" hidden>
+        <form id="links-form" class="admin-form">
+          <div class="admin-fields" id="admin-links"></div>
+          <div class="admin-actions">
+            <button class="button" type="submit">Сохранить ссылки</button>
+            <p class="admin-notice" role="status"></p>
+          </div>
+        </form>
+      </section>
+      <section class="admin-panel" id="chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
+        <form id="chat-form" class="admin-form">
+          <div class="admin-actions admin-checks">
+            <label><input name="chatOpen" type="checkbox"> Принимать сообщения</label>
+            <label><input name="moderate" type="checkbox"> Включить премодерацию</label>
+          </div>
+          <div class="admin-actions">
+            <button class="button" type="submit">Сохранить настройки чата</button>
+            <p class="admin-notice" role="status"></p>
+          </div>
+        </form>
+        <div class="admin-section-heading">
+          <h3>Сообщения</h3>
+          <button class="admin-button" id="refresh-chat" type="button">Обновить</button>
+        </div>
+        <p class="admin-notice" id="chat-status" role="status"></p>
+        <ul class="admin-chat" id="admin-chat"></ul>
+      </section>
+      <section class="admin-panel" id="music" role="tabpanel" aria-labelledby="tab-music" tabindex="0" hidden>
+        <div class="admin-section-heading">
+          <p class="admin-muted" id="sheets-status"></p>
+          <button class="admin-button" id="refresh-music" type="button">Обновить</button>
+        </div>
+        <p class="admin-notice" id="music-status" role="status"></p>
+        <div class="admin-table">
+          <table aria-labelledby="tab-music">
+            <thead>
+              <tr><th scope="col">Время (МСК)</th><th scope="col">Исполнитель и песня</th><th scope="col" id="sync-column" hidden>Google Таблица</th></tr>
+            </thead>
+            <tbody id="admin-music"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   </main>
 </body>
 </html>

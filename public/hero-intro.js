@@ -1,7 +1,7 @@
-import { createTreeIntro } from './hero-tree.js'
-
 const introLength = 5750
 const introPace = 1.36
+const revealLength = 280
+const minimumVisibility = .15
 const svgNS = 'http://www.w3.org/2000/svg'
 const decorations = {
   'lights-left': [476, 216, [[33, 65, 7], [103, 85, 7], [173, 92, 7], [241, 89, 7], [319, 70, 7], [381, 41, 7], [429, 13, 7]]],
@@ -121,121 +121,165 @@ function addConsole(layer, source) {
   return graphic
 }
 
-const isOriginal = (image, name) => image?.naturalWidth
-  && new URL(image.currentSrc || image.src).pathname === '/assets/vi/' + name + '.webp'
+function isOriginal(image, name) {
+  if (!image?.complete || !image.naturalWidth) return false
+  const source = new URL(image.src)
+  return source.origin === location.origin && source.pathname === '/assets/vi/' + name + '.webp'
+}
+
+async function decodeStudio(image, deadline) {
+  const remaining = deadline - performance.now()
+  if (remaining <= 0) return false
+  let timeout
+  try {
+    return await Promise.race([
+      image.decode().then(() => true, () => false),
+      new Promise(resolve => { timeout = setTimeout(() => resolve(false), remaining) })
+    ])
+  } finally { clearTimeout(timeout) }
+}
 
 export async function playHeroIntro() {
   const root = document.documentElement
   const hero = document.querySelector('.hero')
   const frame = hero.querySelector('.hero-frame')
   const media = matchMedia('(prefers-reduced-motion: reduce)')
-  if (media.matches || hero.hidden || root.dataset.heroIntro !== 'waiting') {
-    delete root.dataset.heroIntro
-    return
-  }
-
-  const darkHold = frame.querySelector('.hero-preview').getAnimations()
-    .find(animation => animation.animationName === 'hold-dark-studio')
-  const images = [...frame.querySelectorAll('.studio-scene img, .hero-sign, .radio-play img')]
-  await Promise.allSettled([
-    ...images.map(image => image.decode()),
-    document.fonts.load('600 16px "VI Sans"'),
-    document.fonts.load('400 16px "VI Sans"'),
-    document.fonts.load('450 16px "VI Sans"')
-  ])
-  if (media.matches || hero.hidden || root.dataset.heroIntro !== 'waiting') {
-    delete root.dataset.heroIntro
-    return
-  }
-
   const overlays = []
   const treeLayer = frame.querySelector('.layer-tree')
   const mixer = frame.querySelector('.layer-mixer')
   const treeImage = treeLayer.querySelector('img')
   const mixerImage = mixer.querySelector('img')
+  const optionalLoads = new AbortController()
+  let createTreeIntro
   let tree
+  let treeAttempted = false
   let request
-  let end
+  let previousFrame
+  let elapsed = 0
+  let visible = false
+  let observer
+
+  function cancelFrame() {
+    if (request !== undefined) cancelAnimationFrame(request)
+    request = undefined
+    previousFrame = undefined
+  }
+
+  function finishTree() {
+    tree?.finish()
+    tree = undefined
+  }
 
   function discardIntro() {
-    tree?.finish()
+    cancelFrame()
+    finishTree()
+    optionalLoads.abort()
+    observer?.disconnect()
+    document.removeEventListener('visibilitychange', updateVisibility)
+    media.removeEventListener?.('change', updateMotion)
     overlays.forEach(element => element.remove())
+    delete hero.dataset.motionPaused
+    delete frame.dataset.motionPaused
+    delete root.dataset.heroIntroDeadline
     delete root.dataset.heroIntro
   }
 
-  try {
-    if (isOriginal(treeImage, 'tree')) {
-      tree = createTreeIntro(treeLayer, treeImage)
-      tree.draw(0)
+  function updateMotion() {
+    if (media.matches) discardIntro()
+  }
+
+  function optionalEffect(create) {
+    try { create() }
+    catch (error) { console.warn('Часть анимации баннера недоступна.', error) }
+  }
+
+  function mountOverlays() {
+    function whenOriginal(image, name, create) {
+      const mount = () => { if (isOriginal(image, name)) optionalEffect(create) }
+      if (image.complete) mount()
+      else image.addEventListener('load', mount, { once: true, signal: optionalLoads.signal })
     }
-    if (isOriginal(mixerImage, 'mixer')) overlays.push(addConsole(mixer, mixerImage.src))
+    whenOriginal(mixerImage, 'mixer', () => overlays.push(addConsole(mixer, mixerImage.currentSrc || mixerImage.src)))
     for (const [name, placement] of Object.entries(decorations)) {
       const layer = frame.querySelector('.layer-' + name)
-      if (isOriginal(layer.querySelector('img'), name)) overlays.push(addBulbs(layer, name, placement))
+      whenOriginal(layer.querySelector('img'), name, () => overlays.push(addBulbs(layer, name, placement)))
     }
-  } catch (error) {
-    discardIntro()
-    console.warn('Анимация баннера недоступна.', error)
-    return
   }
 
-  await darkHold?.finished.catch(() => {})
-  if (media.matches || hero.hidden || root.dataset.heroIntro !== 'waiting') {
-    discardIntro()
-    return
+  function prepareTree() {
+    if (treeAttempted || !createTreeIntro || !isOriginal(treeImage, 'tree')) return
+    treeAttempted = true
+    optionalEffect(() => {
+      tree = createTreeIntro(treeLayer, treeImage)
+      try { tree.draw(0) } catch (error) { finishTree(); throw error }
+    })
   }
 
-  root.style.setProperty('--intro-pace', introPace)
-  root.dataset.heroIntro = 'ready'
-  const reveals = hero.getAnimations({ subtree: true })
-    .filter(animation => animation.animationName === 'show-dark-studio')
-  await Promise.allSettled(reveals.map(animation => animation.finished))
-  if (media.matches || hero.hidden) {
-    discardIntro()
-    return
-  }
+  let lastTreeFrame = 0
+  function render(now) {
+    request = undefined
+    if (document.hidden || !visible) return cancelFrame()
+    elapsed += previousFrame === undefined ? 0 : now - previousFrame
+    previousFrame = now
 
-  const setPaused = visible => frame.toggleAttribute('data-motion-paused', !visible || document.hidden)
-  let visible = true
-  const observer = new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting
-    setPaused(visible)
-  })
-  observer.observe(frame)
-  const updateVisibility = () => setPaused(visible)
-  document.addEventListener('visibilitychange', updateVisibility)
-
-  function finish() {
-    cancelAnimationFrame(request)
-    clearTimeout(end)
-    tree?.finish()
-    tree = undefined
-    root.dataset.heroIntro = 'lit'
-  }
-
-  media.addEventListener('change', () => {
-    if (!media.matches) return
-    finish()
-    discardIntro()
-    delete frame.dataset.motionPaused
-    observer.disconnect()
-    document.removeEventListener('visibilitychange', updateVisibility)
-  })
-
-  root.dataset.heroIntro = 'playing'
-  const start = performance.now()
-  if (tree) {
-    let last = 0
-    const render = now => {
-      const time = (now - start) / introPace
-      if (time >= introLength) return
-      if (time >= 2520 && now - last >= 1000 / 30 && visible) {
-        tree.draw(time)
-        last = now
-      }
-      request = requestAnimationFrame(render)
+    if (root.dataset.heroIntro === 'ready' && elapsed >= revealLength) {
+      prepareTree()
+      root.dataset.heroIntro = 'playing'
+      elapsed = 0
+      previousFrame = undefined
+    }
+    const time = elapsed / introPace
+    if (root.dataset.heroIntro === 'playing' && time < 1900) prepareTree()
+    if (root.dataset.heroIntro === 'playing' && time >= introLength) {
+      finishTree()
+      root.dataset.heroIntro = 'lit'
+      return
+    }
+    if (tree && time >= 2520 && elapsed - lastTreeFrame >= 1000 / 30) {
+      optionalEffect(() => {
+        try { tree.draw(time) } catch (error) { finishTree(); throw error }
+      })
+      lastTreeFrame = elapsed
     }
     request = requestAnimationFrame(render)
   }
-  end = setTimeout(finish, introLength * introPace)
+
+  function updateVisibility() {
+    const paused = document.hidden || !visible
+    hero.toggleAttribute('data-motion-paused', paused)
+    frame.toggleAttribute('data-motion-paused', paused)
+    if (paused) return cancelFrame()
+    if (root.dataset.heroIntro === 'armed') {
+      mountOverlays()
+      root.dataset.heroIntro = 'ready'
+    }
+    if (request === undefined && root.dataset.heroIntro !== 'lit') request = requestAnimationFrame(render)
+  }
+
+  try {
+    if (media.matches || hero.hidden || root.dataset.heroIntro !== 'waiting' || !('IntersectionObserver' in window)) {
+      return discardIntro()
+    }
+    void import('./hero-tree.js').then(module => { createTreeIntro = module.createTreeIntro })
+      .catch(error => console.warn('Анимация ёлки недоступна.', error))
+    const studio = frame.querySelector(matchMedia('(max-width: 720px)').matches
+      ? '.layer-studio-center img' : '.layer-studio img')
+    const decoded = await decodeStudio(studio, Number(root.dataset.heroIntroDeadline))
+    if (!decoded || media.matches || hero.hidden || root.dataset.heroIntro !== 'waiting') return discardIntro()
+
+    root.style.setProperty('--intro-pace', introPace)
+    delete root.dataset.heroIntroDeadline
+    root.dataset.heroIntro = 'armed'
+    updateVisibility()
+    observer = new IntersectionObserver(([entry]) => {
+      visible = entry.intersectionRatio >= minimumVisibility
+      updateVisibility()
+    }, { threshold: minimumVisibility })
+    observer.observe(frame)
+    media.addEventListener?.('change', updateMotion)
+    document.addEventListener('visibilitychange', updateVisibility)
+  } catch (error) {
+    discardIntro()
+    console.warn('Анимация баннера недоступна.', error)
+  }
 }
