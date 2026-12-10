@@ -122,7 +122,7 @@ function addConsole(layer, source) {
 }
 
 const isOriginal = (image, name) => image?.naturalWidth
-  && new URL(image.currentSrc || image.src).pathname === '/assets/vi/' + name + '.png'
+  && new URL(image.currentSrc || image.src).pathname === '/assets/vi/' + name + '.webp'
 
 export async function playHeroIntro() {
   const root = document.documentElement
@@ -136,7 +136,7 @@ export async function playHeroIntro() {
 
   const darkHold = frame.querySelector('.hero-preview').getAnimations()
     .find(animation => animation.animationName === 'hold-dark-studio')
-  const images = [...hero.querySelectorAll('.studio-scene img, .radio-play img')]
+  const images = [...frame.querySelectorAll('.studio-scene img, .hero-sign, .radio-play img')]
   await Promise.allSettled([
     ...images.map(image => image.decode()),
     document.fonts.load('600 16px "VI Sans"'),
