@@ -182,7 +182,6 @@ try {
   applyChatSettings(currentSettings)
   renderChat(data)
   renderMusic(data)
-  logout.hidden = !data.signInRequired
   notice(get('admin-status'))
   get('admin-content').hidden = false
 } catch (error) {

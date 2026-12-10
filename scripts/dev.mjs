@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createAdminAuth } from '../server/admin-auth.mjs'
+import { createAdminAuth, generateAdminPassword } from '../server/admin-auth.mjs'
 import { createApi, json, problem } from '../server/api.mjs'
 import { demoRadio } from '../server/demo-radio.mjs'
 import { openStore } from '../server/store.mjs'
@@ -11,14 +11,14 @@ import { openStore } from '../server/store.mjs'
 const root = fileURLToPath(new URL('../public/', import.meta.url))
 const host = process.env.VI_HOST || '127.0.0.1'
 const production = process.env.NODE_ENV === 'production'
-const password = process.env.ADMIN_PASSWORD
-const localAccess = !password && host === '127.0.0.1' && !production
-if ((host !== '127.0.0.1' || production) && !password?.trim()) {
+const configuredPassword = process.env.ADMIN_PASSWORD
+if ((host !== '127.0.0.1' || production) && !configuredPassword?.trim()) {
   throw new Error('ADMIN_PASSWORD is required for a production or non-loopback listener.')
 }
+const generatedPassword = configuredPassword?.trim() ? undefined : generateAdminPassword()
 const data = resolve(process.env.VI_DATA_DIR || 'data')
 const uploads = join(data, 'media')
-const auth = createAdminAuth({ password, localAccess, production })
+const auth = createAdminAuth({ password: generatedPassword ?? configuredPassword, production })
 const api = createApi(openStore(join(data, 'local.sqlite')), auth)
 const mime = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -82,4 +82,7 @@ const server = createServer(async (request, response) => {
 
 const portPosition = process.argv.indexOf('--port')
 const port = Number(portPosition >= 0 ? process.argv[portPosition + 1] : process.env.PORT || 3026)
-server.listen(port, host, () => console.log(`ВИ.FM — http://${host}:${server.address().port}/`))
+server.listen(port, host, () => {
+  if (generatedPassword) console.log(`Пароль локальной админки: ${generatedPassword}`)
+  console.log(`ВИ.FM — http://${host}:${server.address().port}/`)
+})

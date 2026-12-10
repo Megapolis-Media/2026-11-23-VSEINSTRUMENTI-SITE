@@ -6,8 +6,12 @@ const retryWindow = 60_000
 const maxAttempts = 12
 const digest = value => createHash('sha256').update(value).digest()
 
-export function createAdminAuth({ password, localAccess, production }) {
-  const expected = password ? digest(password) : null
+export function generateAdminPassword() {
+  return randomBytes(5).toString('base64url').slice(0, 6)
+}
+
+export function createAdminAuth({ password, production }) {
+  const expected = digest(password)
   const sessions = new Map()
   const attempts = new Map()
   const token = request => request.headers.cookie?.match(/(?:^|;\s*)vi_admin=([\w-]{43})(?:;|$)/)?.[1]
@@ -24,11 +28,10 @@ export function createAdminAuth({ password, localAccess, production }) {
   }
 
   return {
-    signInRequired: !localAccess,
     authorized(request) {
-      return localAccess || (sessions.get(token(request)) ?? 0) > Date.now()
+      return (sessions.get(token(request)) ?? 0) > Date.now()
     },
-    signIn(request, response, { username, password }) {
+    signIn(request, response, { password }) {
       const peer = request.socket.remoteAddress
       const now = Date.now()
       let attempt = attempts.get(peer)
@@ -40,7 +43,7 @@ export function createAdminAuth({ password, localAccess, production }) {
         response.setHeader('Retry-After', String(Math.ceil((attempt.until - now) / 1000)))
         return 429
       }
-      if (!expected || username !== 'admin' || typeof password !== 'string' || !timingSafeEqual(expected, digest(password))) {
+      if (typeof password !== 'string' || !timingSafeEqual(expected, digest(password))) {
         attempt.count += 1
         return 401
       }

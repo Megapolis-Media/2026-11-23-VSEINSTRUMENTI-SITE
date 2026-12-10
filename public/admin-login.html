@@ -26,8 +26,7 @@
       </div>
       <form class="login-form" id="admin-login" method="post" action="/api/admin/login">
         <h1>Вход в админку</h1>
-        <label>Логин<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required></label>
-        <label>Пароль<input name="password" type="password" autocomplete="current-password" maxlength="512" required></label>
+        <label>Пароль<input name="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" maxlength="512" aria-describedby="login-error" required></label>
         <button class="button" type="submit">Войти</button>
         <p class="admin-notice" id="login-error" role="alert"></p>
         <noscript>Для входа нужен JavaScript.</noscript>

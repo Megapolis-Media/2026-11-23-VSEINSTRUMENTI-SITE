@@ -154,7 +154,7 @@ export function createApi(db, auth) {
     if (path === '/api/admin/login' && method === 'POST') {
       const status = auth.signIn(request, response, await input(request, 8 * 1024))
       if (status === 429) throw problem(status, 'Слишком много попыток. Попробуйте через минуту.')
-      if (status === 401) throw problem(status, 'Неверный логин или пароль.')
+      if (status === 401) throw problem(status, 'Неверный пароль.')
       return json(response, { ok: true })
     }
     if (path === '/api/admin/logout' && method === 'POST') {
@@ -165,7 +165,7 @@ export function createApi(db, auth) {
     if (path === '/api/admin/state' && method === 'GET') {
       const messages = db.prepare('SELECT id, name, message, created, approved FROM chat ORDER BY approved ASC, id DESC LIMIT 200').all()
       const music = db.prepare('SELECT created, song, synced FROM music ORDER BY created DESC LIMIT 200').all()
-      return json(response, { settings, messages, music, sheetsConnected: Boolean(process.env.SHEETS_WEBHOOK_URL), signInRequired: auth.signInRequired })
+      return json(response, { settings, messages, music, sheetsConnected: Boolean(process.env.SHEETS_WEBHOOK_URL) })
     }
     if (path === '/api/admin/settings' && method === 'PUT') {
       return json(response, saveSettings(db, await input(request)))
