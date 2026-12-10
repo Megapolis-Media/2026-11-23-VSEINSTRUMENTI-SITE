@@ -37,7 +37,8 @@ function linkField(key, label) {
   field.autocomplete = 'off'
   field.spellcheck = false
   field.maxLength = 2048
-  if (['facecast', 'advent', 'telemost'].includes(key)) field.placeholder = defaults.links[key]
+  if (key === 'facecast') field.placeholder = 'Вставьте ссылку на эфир'
+  else if (['advent', 'telemost'].includes(key)) field.placeholder = defaults.links[key]
   const wrapper = node('label', label)
   wrapper.append(field)
   return wrapper
