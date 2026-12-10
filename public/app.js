@@ -220,7 +220,6 @@ function setupVideo(config, radio) {
   }, 1000)
   open.hidden = false
   open.addEventListener('click', () => {
-    if (secondsLeft()) return feedback(status, 'Трансляция откроется с началом эфира.')
     if (!url) return feedback(status, replay ? 'Запись пока недоступна.' : 'Трансляция пока не подключена.')
     clearInterval(countdownTimer)
     feedback(status)
