@@ -142,7 +142,9 @@ function setupRadio(config) {
     }
   }
   let playback = 0
+  let connectionTimer
   const stop = () => {
+    clearTimeout(connectionTimer)
     if (!audio.hasAttribute('src')) return
     playback++
     audio.pause()
@@ -157,6 +159,7 @@ function setupRadio(config) {
   }
   audio.addEventListener('playing', () => {
     if (audio.paused || !audio.hasAttribute('src')) return
+    clearTimeout(connectionTimer)
     render(true)
     showStatus()
   })
@@ -171,8 +174,11 @@ function setupRadio(config) {
     }
     const request = ++playback
     audio.src = source
-    showStatus()
     render(false, true)
+    showStatus('Подключаем радио…')
+    connectionTimer = setTimeout(() => {
+      if (request === playback) failure()
+    }, 12000)
     try {
       await audio.play()
     } catch (error) {
