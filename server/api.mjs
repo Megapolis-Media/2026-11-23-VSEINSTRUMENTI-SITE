@@ -97,7 +97,7 @@ function syncQueue(db) {
   }
 }
 
-export function createApi(db, auth) {
+export function createApi(db, auth, { supportEnabled = false } = {}) {
   const sync = syncQueue(db)
   if (process.env.SHEETS_WEBHOOK_URL) setInterval(sync, 30_000).unref()
 
@@ -108,7 +108,7 @@ export function createApi(db, auth) {
     const settings = readSettings(db)
     if (method !== 'GET') verifyOrigin(request)
     if (path === '/api/config' && method === 'GET') {
-      return json(response, { ...settings, chatOpen: settings.chatOpen && Date.now() < chatEnd })
+      return json(response, { ...settings, chatOpen: settings.chatOpen && Date.now() < chatEnd, supportEnabled })
     }
     if (path === '/api/music' && method === 'POST') {
       if (!settings.sections.music || settings.phase === 'after') throw problem(403, 'Приём музыкальных заявок завершён.')

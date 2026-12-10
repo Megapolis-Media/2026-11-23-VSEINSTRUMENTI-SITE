@@ -212,6 +212,37 @@ function setupVideo(config, radio) {
   get('video-slot').replaceChildren(frame)
 }
 
+function setupSupport(enabled) {
+  if (!enabled) return
+  const trigger = get('support-trigger')
+  const dialog = get('support-dialog')
+  const status = get('support-status')
+  const stylesheet = document.createElement('link')
+  stylesheet.rel = 'stylesheet'
+  stylesheet.href = '/support.css'
+  document.head.append(stylesheet)
+  let widget
+  let opening = 0
+  trigger.hidden = false
+  trigger.addEventListener('click', async () => {
+    if (dialog.open) return
+    dialog.showModal()
+    const currentOpening = ++opening
+    try {
+      if (!widget) {
+        feedback(status, 'Открываем техподдержку…')
+        const { attachSupport } = await import('./support-widget.js')
+        widget ??= attachSupport(dialog)
+      }
+      if (dialog.open && currentOpening === opening) await widget.open()
+    } catch {
+      if (dialog.open && currentOpening === opening) {
+        feedback(status, 'Не удалось открыть техподдержку. Закройте окно и попробуйте ещё раз.', true)
+      }
+    }
+  })
+}
+
 function setupMusic(config) {
   const form = get('music-form')
   const status = get('music-status')
@@ -413,6 +444,7 @@ function setupArchive(config, radio) {
 setupPhoneCopy()
 const config = await api('config').catch(() => defaults)
 applySettings(config)
+setupSupport(config.supportEnabled)
 void playHeroIntro()
 setupSectionEffects()
 const radio = setupRadio(config)
