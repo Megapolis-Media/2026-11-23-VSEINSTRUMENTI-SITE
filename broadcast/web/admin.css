@@ -80,6 +80,7 @@ select { width: 100%; padding-inline-end: 25px; text-overflow: ellipsis; font-si
 .audio-status, .digit-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .audio-status { margin-top: 6px; min-height: 37px; }
 .nominee-status { margin-block: 9px 13px; overflow-wrap: anywhere; }
+.nominee-tools { display: flex; flex-wrap: wrap; column-gap: 12px; }
 .nomination-navigation { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 7px; margin-top: 7px; }
 .nomination-navigation p { text-align: center; color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
 .status-text { font-size: 13px; line-height: 1.3; color: #bbccdc; }
@@ -140,6 +141,9 @@ dialog::backdrop { background: #030b13d4; }
 .photo-fields input::file-selector-button { border: 1px solid var(--border); border-radius: 7px; background: var(--raised); color: var(--text); padding: 6px 9px; margin-inline-end: 8px; cursor: pointer; }
 .photo-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
 .photo-actions small { color: var(--muted); }
+.import-fields { display: grid; gap: 18px; }
+.import-fields .helper { display: block; margin-top: 6px; }
+#nominee-import-status { white-space: pre-line; overflow-wrap: anywhere; }
 
 @media (max-width: 1020px) {
   .shell { width: calc(100% - 42px); }

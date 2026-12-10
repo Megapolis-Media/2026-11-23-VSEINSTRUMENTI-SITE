@@ -17,8 +17,8 @@ PROJECT = APP.parent
 MODEL = "vosk-model-small-ru-0.22"
 WEBVIEW2_ASSEMBLIES = ("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll")
 VOSK_DLLS = ("libvosk.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll")
-PYTHON_EXTENSIONS = ("_ctypes.pyd", "_socket.pyd", "libffi-8.dll", "select.pyd",
-                     "unicodedata.pyd", "zlib1.dll")
+PYTHON_EXTENSIONS = ("_ctypes.pyd", "_elementtree.pyd", "_socket.pyd", "libffi-8.dll",
+                     "pyexpat.pyd", "select.pyd", "unicodedata.pyd", "zlib1.dll")
 STDLIB_EXCLUDES = {"__pycache__", "ensurepip", "idlelib", "site-packages", "test",
                    "tests", "tkinter", "turtledemo", "venv"}
 WEB_EXTENSIONS = {".avif", ".css", ".gif", ".html", ".ico", ".jpeg", ".jpg",
@@ -82,7 +82,7 @@ def write_payload(destination, dependencies, ffmpeg, webview2_licenses):
         for name in PYTHON_EXTENSIONS:
             bundle.write(python_home / "DLLs" / name, "DLLs/" + name)
 
-        for name in ("server.py", "audio.py", "README.md"):
+        for name in ("server.py", "audio.py", "nominee_import.py", "README.md"):
             bundle.write(APP / name, name)
         for source in asset_files(APP / "web"):
             bundle.write(source, source.relative_to(APP))

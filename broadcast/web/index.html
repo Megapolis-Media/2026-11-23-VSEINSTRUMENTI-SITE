@@ -87,8 +87,8 @@
           <a class="square" href="/display/nominees" target="_blank" rel="noopener" aria-label="Открыть экран номинаций" title="Открыть экран номинаций"><svg><use href="#arrow"/></svg></a>
         </header>
         <div class="card-content nominee-controls">
-          <label for="nomination-select">Подразделение</label>
-          <select id="nomination-select" disabled><option value="">Подразделений пока нет</option></select>
+          <label for="nomination-select">Блок</label>
+          <select id="nomination-select" disabled><option value="">Блоков пока нет</option></select>
           <div class="nomination-navigation" role="group" aria-label="Страницы блока" id="nomination-navigation" hidden>
             <button type="button" class="square" id="nomination-previous" aria-label="Предыдущая страница" title="Предыдущая страница" disabled><svg aria-hidden="true"><use href="#previous"/></svg></button>
             <p id="nomination-page" role="status">Страница 1 из 1</p>
@@ -100,7 +100,10 @@
             <select id="nominee-select" disabled><option value="">Карточек пока нет</option></select>
             <button type="button" class="square" id="add-nominee" aria-label="Добавить участника" title="Добавить участника" disabled><svg aria-hidden="true"><use href="#plus"/></svg></button>
           </div>
-          <button type="button" class="text-button" id="edit-nominee" hidden>Редактировать карточку</button>
+          <div class="nominee-tools">
+            <button type="button" class="text-button" id="edit-nominee" hidden>Редактировать карточку</button>
+            <button type="button" class="text-button" id="import-nominees" disabled>Импорт Excel</button>
+          </div>
         </div>
         <footer class="card-actions">
           <button type="button" class="button primary grow" id="show-nominee" disabled>Показать блок</button>
@@ -150,7 +153,9 @@
       </header>
       <div class="dialog-body">
         <div class="form-grid">
-          <label class="form-wide">Подразделение<input name="category" list="nomination-categories" maxlength="85" required></label>
+          <label>Блок<input name="block" list="nomination-blocks" maxlength="85"></label>
+          <datalist id="nomination-blocks"></datalist>
+          <label>Подразделение<input name="category" list="nomination-categories" maxlength="85" required></label>
           <datalist id="nomination-categories"></datalist>
           <label>Имя<input name="firstName" maxlength="45" required></label>
           <label>Фамилия<input name="lastName" maxlength="45" required></label>
@@ -172,6 +177,32 @@
         <div class="dialog-actions">
           <button type="button" class="button secondary" id="cancel-dialog">Отмена</button>
           <button class="button primary" id="save-nominee" type="submit">Сохранить</button>
+        </div>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="nominee-import-dialog" aria-labelledby="nominee-import-title">
+    <form id="nominee-import-form">
+      <header class="dialog-header">
+        <h2 id="nominee-import-title">Импорт номинаций</h2>
+      </header>
+      <div class="dialog-body import-fields">
+        <div class="photo-fields">
+          <label for="nominee-workbook">Таблица Excel (.xlsx)</label>
+          <input id="nominee-workbook" type="file" accept=".xlsx" aria-describedby="nominee-excel-help" required>
+          <p class="helper" id="nominee-excel-help">Заголовки первой строки — Блок, Подразделение, Имя, Фамилия, ID фото. Должность можно добавить отдельным столбцом.</p>
+        </div>
+        <div class="photo-fields">
+          <label for="nominee-photo-folder">Папка «ФОТО»</label>
+          <input id="nominee-photo-folder" type="file" webkitdirectory multiple aria-describedby="nominee-folder-help" required>
+          <p class="helper" id="nominee-folder-help">Например, ФОТО/Блок 1/001.jpg. Названия папок совпадают с блоками, номера фото уникальны во всей таблице.</p>
+        </div>
+        <p id="nominee-import-status" class="status-text" role="status" hidden></p>
+      </div>
+      <footer class="dialog-footer">
+        <div class="dialog-actions">
+          <button type="button" class="button secondary" id="close-nominee-import">Закрыть</button>
+          <button class="button primary" id="run-nominee-import" type="submit" disabled>Импортировать</button>
         </div>
       </footer>
     </form>

@@ -11,6 +11,11 @@ const nomineeSelect = byId("nominee-select");
 const dialog = byId("nominee-dialog");
 const form = byId("nominee-form");
 const fileInput = byId("nominee-photo");
+const importDialog = byId("nominee-import-dialog");
+const importForm = byId("nominee-import-form");
+const workbookInput = byId("nominee-workbook");
+const photoFolder = byId("nominee-photo-folder");
+const importStatus = byId("nominee-import-status");
 const digitButtons = [...document.querySelectorAll("[data-digit]")];
 const slots = [...byId("digit-slots").children];
 const previews = [...document.querySelectorAll(".monitor iframe")];
@@ -29,6 +34,7 @@ let pending = false;
 let deviceBusy = false;
 let deviceError = "";
 let editorBusy = false;
+let importBusy = false;
 let editingId = null;
 let savedPhoto = "";
 let draftPhoto = "";
@@ -76,39 +82,46 @@ function nomineeName({ firstName, lastName }) {
   return [firstName, lastName].filter(Boolean).join(" ");
 }
 
+function nomineeBlock(nominee) {
+  return nominee.block || nominee.category;
+}
+
 function updateNominations() {
   const nominees = state?.nominees ?? [];
-  const signature = JSON.stringify(nominees.map(nominee => [nominee.id, nomineeName(nominee), nominee.category]));
+  const signature = JSON.stringify(nominees.map(nominee => [nominee.id, nomineeName(nominee), nominee.category, nomineeBlock(nominee)]));
   if (catalogSignature === signature) return;
   catalogSignature = signature;
-  const category = nominationSelect.value;
+  const selected = nominationSelect.value;
   nominations = new Map();
   for (const nominee of nominees) {
-    if (!nominations.has(nominee.category)) nominations.set(nominee.category, []);
-    nominations.get(nominee.category).push(nominee);
+    const block = nomineeBlock(nominee);
+    if (!nominations.has(block)) nominations.set(block, []);
+    nominations.get(block).push(nominee);
   }
-  const categories = [...nominations.keys()];
-  nominationSelect.replaceChildren(...(categories.length
-    ? categories.map(name => new Option(name, name))
-    : [new Option("Подразделений пока нет", "")]));
+  const blocks = [...nominations.keys()];
+  nominationSelect.replaceChildren(...(blocks.length
+    ? blocks.map(name => new Option(name, name))
+    : [new Option("Блоков пока нет", "")]));
+  const categories = [...new Set(nominees.map(({ category }) => category))];
+  byId("nomination-blocks").replaceChildren(...blocks.map(name => new Option(name, name)));
   byId("nomination-categories").replaceChildren(...categories.map(name => new Option(name, name)));
-  if (nominations.has(category)) {
-    nominationSelect.value = category;
+  if (nominations.has(selected)) {
+    nominationSelect.value = selected;
   } else {
-    const active = state?.nomination?.category;
+    const active = state?.nomination?.block;
     if (nominations.has(active)) nominationSelect.value = active;
     plannedPage = 1;
   }
 }
 
 function nominationControls() {
-  const category = nominationSelect.value;
-  const nominees = nominations.get(category) ?? [];
+  const block = nominationSelect.value;
+  const nominees = nominations.get(block) ?? [];
   const live = state?.nomination;
-  const onAir = live?.category === category;
-  const pageCount = Math.ceil(nominees.length / (state?.nomineesPerPage ?? 1));
+  const onAir = live?.block === block;
+  const pageCount = nominees.length ? state.nominationBlocks[block] : 0;
   const page = Math.min(onAir ? live.page : plannedPage, pageCount || 1);
-  return { category, nominees, live, onAir, pageCount, page };
+  return { block, nominees, live, onAir, pageCount, page };
 }
 
 function drawNominees() {
@@ -137,16 +150,17 @@ function drawNominees() {
   byId("show-nominee").disabled = locked || !nominees.length;
   byId("hide-nominee").disabled = locked || !live;
   byId("add-nominee").disabled = locked;
+  byId("import-nominees").disabled = locked;
   nominationSelect.disabled = locked || !nominations.size;
   nomineeSelect.disabled = locked || !nominees.length;
 }
 
 function turnNominationPage(offset) {
-  const { category, page, pageCount, onAir } = nominationControls();
+  const { block, page, pageCount, onAir } = nominationControls();
   const next = page + offset;
   if (next < 1 || next > pageCount) return;
   if (onAir) {
-    action("nominee.show", { category, page: next });
+    action("nominee.show", { block, page: next });
   } else {
     plannedPage = next;
     drawNominees();
@@ -226,7 +240,10 @@ async function request(url, body) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   } : undefined;
-  const response = await fetch(url, options);
+  return readResponse(await fetch(url, options));
+}
+
+async function readResponse(response) {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Действие не выполнено.");
   return result;
@@ -304,7 +321,8 @@ function openEditor(nominee) {
   for (const field of ["firstName", "lastName", "category", "role"]) {
     form.elements.namedItem(field).value = nominee?.[field] ?? "";
   }
-  if (!nominee) form.elements.namedItem("category").value = nominationSelect.value;
+  form.elements.namedItem("block").value = nominee ? nomineeBlock(nominee) : nominationSelect.value;
+  if (!nominee) form.elements.namedItem("category").value = selectedNominee()?.category ?? nominationSelect.value;
   byId("dialog-title").textContent = nominee ? "Редактировать карточку" : "Новая карточка";
   byId("delete-nominee").hidden = !nominee;
   message(byId("form-error"));
@@ -313,11 +331,11 @@ function openEditor(nominee) {
   form.elements.namedItem("firstName").focus();
 }
 
-function fileBase64(file) {
+function fileBase64(file, label = "фото") {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result.split(",", 2)[1]);
-    reader.onerror = () => reject(new Error("Не удалось прочитать фото."));
+    reader.onerror = () => reject(new Error(`Не удалось прочитать ${label}.`));
     reader.readAsDataURL(file);
   });
 }
@@ -370,8 +388,8 @@ byId("edit-nominee").addEventListener("click", () => openEditor(selectedNominee(
 byId("nomination-previous").addEventListener("click", () => turnNominationPage(-1));
 byId("nomination-next").addEventListener("click", () => turnNominationPage(1));
 byId("show-nominee").addEventListener("click", () => {
-  const { category, page } = nominationControls();
-  action("nominee.show", { category, page });
+  const { block, page } = nominationControls();
+  action("nominee.show", { block, page });
 });
 byId("hide-nominee").addEventListener("click", () => action("nominee.hide"));
 for (const button of digitButtons) {
@@ -423,8 +441,8 @@ form.addEventListener("submit", async (event) => {
     const result = await action("nominee.save", payload, byId("form-error"));
     if (result) {
       const saved = state.nominees.find(({ id }) => id === result.savedId);
-      if (saved && nominationSelect.value !== saved.category) {
-        nominationSelect.value = saved.category;
+      if (saved && nominationSelect.value !== nomineeBlock(saved)) {
+        nominationSelect.value = nomineeBlock(saved);
         plannedPage = 1;
         drawNominees();
       }
@@ -435,6 +453,76 @@ form.addEventListener("submit", async (event) => {
     message(byId("form-error"), error.message);
   } finally {
     setEditorBusy(false);
+  }
+});
+
+function drawImportForm() {
+  workbookInput.disabled = importBusy;
+  photoFolder.disabled = importBusy;
+  byId("close-nominee-import").disabled = importBusy;
+  byId("run-nominee-import").disabled = importBusy || !workbookInput.files.length || !photoFolder.files.length;
+}
+
+function showImportStatus(text, error = false) {
+  importStatus.dataset.error = error;
+  message(importStatus, text);
+}
+
+byId("import-nominees").addEventListener("click", () => {
+  importForm.reset();
+  showImportStatus("");
+  drawImportForm();
+  importDialog.showModal();
+});
+byId("close-nominee-import").addEventListener("click", () => importDialog.close());
+importDialog.addEventListener("cancel", event => {
+  if (importBusy) event.preventDefault();
+});
+importForm.addEventListener("change", () => {
+  showImportStatus("");
+  drawImportForm();
+});
+importForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (importBusy) return;
+  const workbook = workbookInput.files[0];
+  const images = [...photoFolder.files].filter(file =>
+    /^[^/]+\/[^/]+\/[0-9]+\.(?:jpe?g|png|webp)$/i.test(file.webkitRelativePath));
+  if (!workbook || !/\.xlsx$/i.test(workbook.name) || workbook.size > 5 * 1024 * 1024) {
+    showImportStatus("Выберите Excel-файл .xlsx размером до 5 МБ.", true);
+    return;
+  }
+  if (!images.length) {
+    showImportStatus("Выберите папку «ФОТО» с вложенными папками блоков и пронумерованными фото.", true);
+    return;
+  }
+  const describe = ({ webkitRelativePath, size }) => ({ path: webkitRelativePath, size });
+  importBusy = true;
+  drawImportForm();
+  showImportStatus("Проверяем Excel и имена фотографий…");
+  try {
+    const plan = await request("/api/action", {
+      action: "nominee.import.plan",
+      workbook: await fileBase64(workbook, "таблицу Excel"),
+      photos: images.map(describe),
+    });
+    const photos = plan.matches.map(index => images[index]);
+    const manifest = new TextEncoder().encode(JSON.stringify({
+      workbookSize: workbook.size, photos: photos.map(describe),
+    }));
+    const length = new Uint8Array(4);
+    new DataView(length.buffer).setUint32(0, manifest.length);
+    showImportStatus(`Загружаем фотографии · ${photos.length}`);
+    const body = new Blob([length, manifest, workbook, ...photos], { type: "application/octet-stream" });
+    const response = await readResponse(await fetch("/api/nominees/import", { method: "POST", body }));
+    receive(response.state);
+    importForm.reset();
+    showImportStatus(`Импорт завершён. Карточек обработано: ${response.imported}.`);
+  } catch (error) {
+    showImportStatus(error instanceof TypeError ? "Сервер не ответил. Повторите импорт." : error.message, true);
+  } finally {
+    importBusy = false;
+    drawImportForm();
   }
 });
 
