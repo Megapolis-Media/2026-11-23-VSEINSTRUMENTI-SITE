@@ -134,6 +134,15 @@ function setupPhoneCopy() {
   })
 }
 
+function setupRadioDock() {
+  const heroButton = get('radio-button')
+  const dock = get('radio-dock')
+  const update = () => dock.toggleAttribute('hidden', heroButton.getBoundingClientRect().bottom > 0)
+  window.addEventListener('scroll', update, { passive: true })
+  window.addEventListener('resize', update)
+  update()
+}
+
 function setupRadio(config) {
   const audio = get('radio')
   const buttons = all('[data-radio-toggle]')
@@ -461,6 +470,7 @@ applySettings(config)
 setupSupport(config.supportEnabled)
 void playHeroIntro()
 const radio = setupRadio(config)
+setupRadioDock()
 setupVideo(config, radio)
 setupSectionEffects()
 setupMusic(config)

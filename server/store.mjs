@@ -27,10 +27,13 @@ function storedSettings(db) {
 
 export function readSettings(db) {
   const stored = storedSettings(db)
+  const links = { ...defaults.links, ...stored.links }
+  links.telemost ||= defaults.links.telemost
+  links.advent ||= defaults.links.advent
   return {
     ...defaults, ...stored,
     sections: { ...defaults.sections, ...stored.sections },
-    links: { ...defaults.links, ...stored.links }
+    links
   }
 }
 
