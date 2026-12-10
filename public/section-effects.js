@@ -292,18 +292,33 @@ function addGreetEffects(overlay, defs, id) {
 }
 
 export function setupSectionEffects() {
-  const observer = new IntersectionObserver(entries => {
+  const canObserve = 'IntersectionObserver' in window
+  const observer = canObserve ? new IntersectionObserver(entries => {
     for (const entry of entries) entry.target.toggleAttribute('data-effects-offscreen', !entry.isIntersecting)
-  }, { rootMargin: '64px' })
-
-  for (const branch of document.querySelectorAll('.background-branch')) {
-    branch.setAttribute('data-effects-offscreen', '')
-    observer.observe(branch)
+  }, { rootMargin: '64px' }) : null
+  const effects = {
+    'music-card': ['music', 734, 496, addMusicEffects],
+    'quiz-card': ['quiz', 692, 692 * 2 / 3, addQuizEffects],
+    'advent-card': ['advent', 1200, 400, addAdventEffects],
+    'listen-card': ['listen', 640, 640 * 1086 / 1931, addListenEffects],
+    'call-card': ['call', 640, 640 * 1083 / 1882, addCallEffects],
+    'greet-card': ['greet', 640, 640 * 1138 / 1919, addGreetEffects],
+    'quiz-extension': ['quiz-floor', 730, 730 * 764 / 1608,
+      (overlay, defs, id) => addSparkles(overlay, defs, id, [[75,281,11], [183,276,12], [393,270,15], [671,265,17]], { brighter: true }), 'meet', 'quiz-extension'],
+    'quiz-branch': ['quiz-branch', 172, 242,
+      (overlay, defs, id) => addSparkles(overlay, defs, id, [[125,69,12], [135,101,20], [164,40,8]], { brighter: true }), 'meet', 'quiz-extension-mobile']
   }
 
-  function mount(selector, file, id, width, height, addEffects, fit = 'slice') {
-    const image = document.querySelector(selector)
-    if (image?.getAttribute('src') !== artPath + file || image.closest('[hidden]')) return
+  function watch(target) {
+    if (!observer) return
+    target.setAttribute('data-effects-offscreen', '')
+    observer.observe(target)
+  }
+
+  function mount(image, source, [id, width, height, addEffects, fit = 'slice', file = id]) {
+    const url = new URL(source, location.href)
+    if (url.origin !== location.origin ||
+      ![artPath + file + '.webp', artPath + file + '.png'].includes(url.pathname)) return
 
     const overlay = svg('svg', {
       class: [image.className, 'section-effects', id + '-effects'].filter(Boolean).join(' '),
@@ -314,25 +329,37 @@ export function setupSectionEffects() {
     })
     const defs = svg('defs')
     overlay.append(defs)
-    addEffects(overlay, defs, id, artPath + file)
+    addEffects(overlay, defs, id, source)
     image.after(overlay)
 
     const panel = image.closest('.action-card, .feature, .advent-panel')
-    panel.setAttribute('data-effects-offscreen', '')
-    observer.observe(panel)
+    if (!panel.hasAttribute('data-effects-offscreen')) watch(panel)
   }
 
-  mount('.music [data-image="music-card"]', 'music.png', 'music', 734, 496, addMusicEffects)
-  mount('.quiz-art', 'quiz.png', 'quiz', 692, 692 * 2 / 3, addQuizEffects)
-  mount('.advent-art', 'advent.png', 'advent', 1200, 400, addAdventEffects)
-  mount('[data-image="listen-card"]', 'listen.png', 'listen', 640, 640 * 1086 / 1931, addListenEffects)
-  mount('[data-image="call-card"]', 'call.png', 'call', 640, 640 * 1083 / 1882, addCallEffects)
-  mount('[data-image="greet-card"]', 'greet.png', 'greet', 640, 640 * 1138 / 1919, addGreetEffects)
+  function activate(target) {
+    if (target.matches('.background-branch')) {
+      target.setAttribute('data-art-ready', '')
+      watch(target)
+      return
+    }
 
-  if (document.body.dataset.phase === 'after') {
-    mount('.quiz-extension', 'quiz-extension.png', 'quiz-floor', 730, 730 * 764 / 1608,
-      (overlay, defs, id) => addSparkles(overlay, defs, id, [[75,281,11], [183,276,12], [393,270,15], [671,265,17]], { brighter: true }), 'meet')
-    mount('.quiz-branch', 'quiz-extension-mobile.png', 'quiz-branch', 172, 242,
-      (overlay, defs, id) => addSparkles(overlay, defs, id, [[125,69,12], [135,101,20], [164,40,8]], { brighter: true }), 'meet')
+    const source = target.dataset.src
+    target.src = source
+    const effect = effects[target.dataset.image]
+    if (effect && target.decode) void target.decode().then(() => mount(target, source, effect)).catch(() => {})
+  }
+
+  const loader = canObserve ? new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue
+      loader.unobserve(entry.target)
+      activate(entry.target)
+    }
+  }, { rootMargin: '120px' }) : null
+
+  for (const target of document.querySelectorAll('.background-branch, img[data-src]')) {
+    if (target.closest('[hidden]')) continue
+    if (loader) loader.observe(target)
+    else activate(target)
   }
 }

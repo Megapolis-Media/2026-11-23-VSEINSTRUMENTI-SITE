@@ -1,9 +1,10 @@
-/* The inline preview covers the studio until all of its layers are ready. */
-.hero-preview { display: none; position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+/* The preview also serves as the background if the studio image does not arrive. */
+.hero-preview { position: absolute; inset: 0; pointer-events: none; }
 .hero-preview img { width: 100%; height: 100%; }
-html:is([data-hero-intro="waiting"], [data-hero-intro="ready"]) .hero-preview { display: block; }
-html[data-hero-intro="waiting"] .hero-preview { animation: hold-dark-studio 1s both; }
-html[data-hero-intro="waiting"] :is(.hero-frame > :not(.hero-preview), .hero .reflection) { visibility: hidden; }
+html:is([data-hero-intro="waiting"], [data-hero-intro="armed"], [data-hero-intro="ready"]) .hero-preview { z-index: 1; }
+html:is([data-hero-intro="waiting"], [data-hero-intro="armed"]) :is(.hero-frame > :not(.hero-preview), .hero .reflection) {
+  visibility: hidden;
+}
 html[data-hero-intro] .hero-frame { background: var(--edge); }
 html[data-hero-intro="ready"] :is(.hero-preview, .hero-radio, .hero .reflection) {
   animation: show-dark-studio .28s ease-out both;
@@ -75,12 +76,10 @@ html[data-hero-intro="playing"] .hero-equalizer-lights {
 html:is([data-hero-intro="playing"], [data-hero-intro="lit"]) .hero-fader-cap {
   animation: fader-slide var(--fader-tempo) calc((2.66s + var(--fader-start)) * var(--intro-pace)) ease-in-out infinite;
 }
-.hero-frame[data-motion-paused] :is(.hero-equalizer-bar, .hero-fader-cap),
-html[data-hero-intro="lit"] .hero-frame[data-motion-paused] :is(.hero-brand, .radio-button) {
+.hero[data-motion-paused] :is(.hero-frame *, .reflection, .reflection *) {
   animation-play-state: paused !important;
 }
 
-@keyframes hold-dark-studio { from, to { opacity: 1; } }
 @keyframes show-dark-studio { from { opacity: 0; } to { opacity: 1; } }
 @keyframes studio-light {
   0% { filter: brightness(.27) saturate(.72); }

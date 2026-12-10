@@ -1,11 +1,11 @@
 import { createServer } from 'node:http'
-import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createAdminAuth, generateAdminPassword } from '../server/admin-auth.mjs'
 import { createApi, json, problem } from '../server/api.mjs'
 import { demoRadio } from '../server/demo-radio.mjs'
+import { sendRaw, serveStatic } from '../server/static-media.mjs'
 import { openStore } from '../server/store.mjs'
 import { configureSupport, registerSupport } from '../server/support.mjs'
 
@@ -30,21 +30,6 @@ const mime = {
   '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.wav': 'audio/wav'
 }
 
-function send(request, response, size, type, read) {
-  const range = request.headers.range?.match(/^bytes=(\d*)-(\d*)$/)
-  const start = range ? (range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]))) : 0
-  const end = range?.[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
-  if (range && (start >= size || end < start)) {
-    response.writeHead(416, { 'Content-Range': 'bytes */' + size }).end()
-    return
-  }
-  const headers = { 'Content-Type': type, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' }
-  if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`
-  response.writeHead(range ? 206 : 200, headers)
-  if (request.method === 'HEAD' || !size) response.end()
-  else read(start, end)
-}
-
 const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff')
   response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
@@ -57,7 +42,7 @@ const server = createServer(async (request, response) => {
     if (!['GET', 'HEAD'].includes(request.method)) throw problem(405, 'Метод недоступен.')
     if (url.pathname === '/demo-radio.wav') {
       const audio = demoRadio()
-      return send(request, response, audio.length, 'audio/wav', (start, end) => response.end(audio.subarray(start, end + 1)))
+      return sendRaw(request, response, audio.length, 'audio/wav', (start, end) => response.end(audio.subarray(start, end + 1)))
     }
     const media = url.pathname.startsWith('/media/')
     const directory = resolve(media ? uploads : root)
@@ -71,12 +56,7 @@ const server = createServer(async (request, response) => {
     if (!file.startsWith(directory + sep) || !mime[extname(file)]) throw problem(404, 'Файл не найден.')
     const metadata = await stat(file)
     if (!metadata.isFile()) throw problem(404, 'Файл не найден.')
-    return send(request, response, metadata.size, mime[extname(file)], (start, end) => {
-      const stream = createReadStream(file, { start, end })
-      stream.on('error', () => response.destroy())
-      response.on('close', () => stream.destroy())
-      stream.pipe(response)
-    })
+    return await serveStatic(request, response, { file, metadata, type: mime[extname(file)], media, asset: path.startsWith('assets/') })
   } catch (error) {
     if (response.headersSent) return response.destroy()
     const status = error.status || (error.code === 'ENOENT' ? 404 : 500)
