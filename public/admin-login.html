@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#091825">
+  <title>Вход в админку · ВИ FM</title>
+  <link rel="icon" href="/assets/vi/vi-header.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/admin.css">
+  <script type="module" src="/admin-login.js"></script>
+</head>
+<body class="admin-page">
+  <main class="admin-shell login-shell">
+    <header class="admin-header">
+      <a class="admin-brand" href="/"><img src="/assets/vi/vi-header.svg" alt="ВсеИнструменты.ру"></a>
+      <a class="admin-site-link" href="/">Вернуться на сайт <span aria-hidden="true">↗</span></a>
+    </header>
+    <div class="login-panel">
+      <div class="login-art" aria-hidden="true">
+        <img class="login-lights" src="/assets/vi/lights-left.webp" alt="">
+        <strong>ВИ FM</strong>
+        <img class="login-microphone" src="/assets/vi/microphone.webp" alt="">
+        <img class="login-tree" src="/assets/vi/tree.webp" alt="">
+      </div>
+      <form class="login-form" id="admin-login" method="post" action="/api/admin/login">
+        <h1>Вход в админку</h1>
+        <label>Логин<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required></label>
+        <label>Пароль<input name="password" type="password" autocomplete="current-password" maxlength="512" required></label>
+        <button class="button" type="submit">Войти</button>
+        <p class="admin-notice" id="login-error" role="alert"></p>
+        <noscript>Для входа нужен JavaScript.</noscript>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

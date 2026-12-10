@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { defaults, linkLabels, sections } from '../public/settings.js'
+import { defaults, linkLabels } from '../public/settings.js'
 
 export function openStore(path) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
@@ -21,8 +21,12 @@ export function openStore(path) {
   return db
 }
 
+function storedSettings(db) {
+  return JSON.parse(db.prepare('SELECT value FROM settings WHERE id = 1').get()?.value || '{}')
+}
+
 export function readSettings(db) {
-  const stored = JSON.parse(db.prepare('SELECT value FROM settings WHERE id = 1').get()?.value || '{}')
+  const stored = storedSettings(db)
   return {
     ...defaults, ...stored,
     sections: { ...defaults.sections, ...stored.sections },
@@ -30,44 +34,39 @@ export function readSettings(db) {
   }
 }
 
-function url(value, local = false) {
-  const input = String(value ?? '').trim().slice(0, 2048)
-  if (local && /^\/(?![\/\\])[a-z0-9/_%?.#=&-]+$/i.test(input)) return input
-  try {
-    const parsed = new URL(input)
-    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) return parsed.href
-  } catch {}
-  return ''
+function settingLink(value, key) {
+  const input = typeof value === 'string' ? value.trim() : null
+  if (input === '') return ''
+  if (input && input.length <= 2048) {
+    if (key === 'stream' && /^\/(?![\/\\])[a-z0-9/_%?.#=&-]+$/i.test(input)) return input
+    const parsed = URL.parse(input)
+    if (parsed?.protocol === 'https:' && !parsed.username && !parsed.password) {
+      if (key !== 'facecast' || /(^|\.)facecast\.(net|ru)$/.test(parsed.hostname)) return parsed.href
+    }
+  }
+  const message = key === 'facecast' ? 'Укажите ссылку из кода встраивания Facecast.'
+    : `Проверьте HTTPS-адрес в поле «${linkLabels[key]}».`
+  throw Object.assign(new Error(message), { status: 400 })
 }
 
 export function validText(value, limit) {
   return String(value ?? '').trim().slice(0, limit)
 }
 
-function entries(data, normalize) {
-  return Object.fromEntries(Object.entries(data ?? {}).slice(0, 300)
-    .filter(([key]) => /^[a-z0-9-]{1,70}$/.test(key))
-    .map(([key, value]) => [key, normalize(value)]))
-}
-
 export function saveSettings(db, input) {
-  const links = Object.fromEntries(Object.keys(linkLabels).map(key => [key, url(input.links?.[key], key === 'stream')]))
-  if (links.facecast && !/(^|\.)facecast\.(net|ru)$/.test(new URL(links.facecast).hostname)) {
-    throw Object.assign(new Error('Укажи ссылку из кода встраивания Facecast.'), { status: 400 })
+  const stored = storedSettings(db)
+  if (input.phase === 'main' || input.phase === 'after') stored.phase = input.phase
+  for (const key of ['chatOpen', 'moderate']) {
+    if (typeof input[key] === 'boolean') stored[key] = input[key]
   }
-  const settings = {
-    phase: input.phase === 'after' ? 'after' : 'main',
-    chatOpen: input.chatOpen !== false, moderate: input.moderate === true, demoRadio: input.demoRadio === true,
-    sections: Object.fromEntries(Object.keys(sections).map(key => [key, input.sections?.[key] ?? defaults.sections[key]])),
-    links,
-    text: entries(input.text, value => validText(value, 1600)),
-    images: entries(input.images, value => url(value, true)),
-    quiz: entries(input.quiz, value => validText(value, 1600)),
-    archive: (Array.isArray(input.archive) ? input.archive : []).slice(0, 40).map(item => ({
-      title: validText(item.title, 220), url: url(item.url, true), visible: item.visible !== false
-    })).filter(item => item.title && item.url)
+  if (input.links && typeof input.links === 'object') {
+    for (const key of Object.keys(linkLabels)) {
+      if (!Object.hasOwn(input.links, key)) continue
+      stored.links ??= {}
+      stored.links[key] = settingLink(input.links[key], key)
+    }
   }
   db.prepare('INSERT INTO settings (id, value) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value')
-    .run(JSON.stringify(settings))
-  return settings
+    .run(JSON.stringify(stored))
+  return readSettings(db)
 }

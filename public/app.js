@@ -192,44 +192,10 @@ function setupRadio(config) {
 }
 
 function setupVideo(config, radio) {
-  if (!config.sections.video) return
-  const startsAt = Date.parse(get('video-start').dateTime)
-  const replay = config.phase === 'after'
   const url = config.links.facecast
-  const countdown = get('video-countdown')
-  const remaining = get('video-remaining')
-  const open = get('video-open')
-  const status = get('video-status')
-  const secondsLeft = () => replay ? 0 : Math.max(0, Math.ceil((startsAt - Date.now()) / 1000))
-  const updateCountdown = () => {
-    const seconds = secondsLeft()
-    countdown.hidden = seconds === 0
-    if (!seconds) return false
-    remaining.textContent = [
-      Math.floor(seconds / 86400), Math.floor(seconds / 3600) % 24,
-      Math.floor(seconds / 60) % 60, seconds % 60
-    ]
-      .map(value => String(value).padStart(2, '0')).join(':')
-    return true
-  }
-  let countdownTimer
-  if (updateCountdown()) countdownTimer = setInterval(() => {
-    if (updateCountdown()) return
-    clearInterval(countdownTimer)
-    feedback(status)
-  }, 1000)
-  open.hidden = false
-  open.addEventListener('click', () => {
-    if (!url) return feedback(status, replay ? 'Запись пока недоступна.' : 'Трансляция пока не подключена.')
-    clearInterval(countdownTimer)
-    feedback(status)
-    showFacecast(url, radio)
-  })
-}
-
-function showFacecast(url, radio) {
+  if (!config.sections.video || !url) return
   const frame = document.createElement('iframe')
-  frame.title = 'Видеоэфир ВИ.FM · Facecast'
+  frame.title = 'Видеоэфир ВИ FM · Facecast'
   frame.allow = 'autoplay; fullscreen; picture-in-picture'
   frame.allowFullscreen = true
   frame.src = url
@@ -244,7 +210,6 @@ function showFacecast(url, radio) {
     if (['play', 'playing', 'onplay', 'video_play', 'player:play'].includes(name)) radio.stop()
   })
   get('video-slot').replaceChildren(frame)
-  frame.focus({ preventScroll: true })
 }
 
 function setupMusic(config) {

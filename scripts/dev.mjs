@@ -3,18 +3,23 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { authorized, createApi, json, problem } from '../server/api.mjs'
+import { createAdminAuth } from '../server/admin-auth.mjs'
+import { createApi, json, problem } from '../server/api.mjs'
 import { demoRadio } from '../server/demo-radio.mjs'
 import { openStore } from '../server/store.mjs'
 
 const root = fileURLToPath(new URL('../public/', import.meta.url))
 const host = process.env.VI_HOST || '127.0.0.1'
-if ((host !== '127.0.0.1' || process.env.NODE_ENV === 'production') && !process.env.ADMIN_PASSWORD?.trim()) {
+const production = process.env.NODE_ENV === 'production'
+const password = process.env.ADMIN_PASSWORD
+const localAccess = !password && host === '127.0.0.1' && !production
+if ((host !== '127.0.0.1' || production) && !password?.trim()) {
   throw new Error('ADMIN_PASSWORD is required for a production or non-loopback listener.')
 }
 const data = resolve(process.env.VI_DATA_DIR || 'data')
 const uploads = join(data, 'media')
-const api = createApi(openStore(join(data, 'local.sqlite')), uploads)
+const auth = createAdminAuth({ password, localAccess, production })
+const api = createApi(openStore(join(data, 'local.sqlite')), auth)
 const mime = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml',
@@ -49,16 +54,15 @@ const server = createServer(async (request, response) => {
       const audio = demoRadio()
       return send(request, response, audio.length, 'audio/wav', (start, end) => response.end(audio.subarray(start, end + 1)))
     }
-    const admin = ['/admin', '/admin.html'].includes(url.pathname)
-    if (admin && !authorized(request)) {
-      response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="VI.FM"' }).end()
-      return
-    }
     const media = url.pathname.startsWith('/media/')
     const directory = resolve(media ? uploads : root)
-    const path = url.pathname === '/' ? 'index.html' : admin ? 'admin.html'
-      : decodeURIComponent(url.pathname.slice(media ? 7 : 1))
-    const file = resolve(directory, path)
+    const path = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(media ? 7 : 1))
+    let file = resolve(directory, path)
+    if (!media && ['admin', 'admin.html', 'admin-login.html'].some(name => file.toLowerCase() === join(directory, name).toLowerCase())) {
+      response.setHeader('Cache-Control', 'no-store')
+      response.setHeader('X-Frame-Options', 'DENY')
+      file = join(directory, auth.authorized(request) ? 'admin.html' : 'admin-login.html')
+    }
     if (!file.startsWith(directory + sep) || !mime[extname(file)]) throw problem(404, 'Файл не найден.')
     const metadata = await stat(file)
     if (!metadata.isFile()) throw problem(404, 'Файл не найден.')

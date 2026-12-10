@@ -270,44 +270,6 @@ input::placeholder { color: #62798b; opacity: 1; }
   text-align: center;
 }
 .video-cover-schedule strong { display: block; margin-bottom: .91cqw; color: #fff; font-size: 3.4228cqw; font-weight: 600; }
-.video-schedule {
-  position: absolute;
-  inset-inline: 2%;
-  bottom: 1.75cqw;
-  display: grid;
-  gap: clamp(5px, 1.5cqw, 23px);
-  padding: clamp(8px, 2.1cqw, 31px) clamp(8px, 1.97cqw, 29px);
-  border-radius: clamp(5px, .6cqw, 9px);
-  background: linear-gradient(90deg, #413131, #3d2d2e 10%, #302429 24%, #423437 50%, #30252b 74%, #33252b);
-  color: #fff;
-  font: 700 clamp(11px, 1.17cqw, 20px)/1.3 Arial, sans-serif;
-  font-variant-numeric: tabular-nums;
-}
-.video-schedule time { color: #aba6a6; text-shadow: 0 1px 3px #000b; }
-.video-open {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-}
-.video-open:hover { box-shadow: inset 0 0 0 2px #c1e1fc70; }
-.video-open:focus-visible { outline-offset: -5px; }
-.video-status {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 49.2%;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: 95%;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: var(--edge);
-  text-align: center;
-  font-size: clamp(11px, 1.4vw, 16px);
-}
 
 .section-intro {
   display: grid;
@@ -745,7 +707,6 @@ input::placeholder { color: #62798b; opacity: 1; }
   .video-slot { border-radius: 12.8px; }
   .video-cover h2 { top: 22%; }
   .video-cover-schedule { top: 46%; }
-  .video-schedule { gap: 4px; padding-block: 6px; }
   .branch-by-video { --branch-opacity: .58; width: 126px; height: 126px; top: 208px; right: -15px; }
   .section-intro, .archive .section-intro { display: block; min-height: auto; }
   .section-intro h2, .chat h2 { font-size: clamp(32px, 9.74vw, 38px); line-height: 1.02; }

@@ -6,7 +6,7 @@ export const sections = {
 
 export const linkLabels = {
   stream: 'Радиопоток', facecast: 'Ссылка из src iframe Facecast',
-  telegram: 'Telegram', max: 'MAX', advent: 'Адвент-календарь'
+  telemost: 'Яндекс Телемост', advent: 'Адвент-календарь'
 }
 
 export const defaults = {
@@ -16,9 +16,10 @@ export const defaults = {
   demoRadio: true,
   sections: Object.fromEntries(Object.keys(sections).map(key => [key, key !== 'archive'])),
   links: {
-    ...Object.fromEntries(Object.keys(linkLabels).map(key => [key, ''])),
     facecast: 'https://facecast.net/w/nuag69',
-    stream: 'https://m7m128.hostingradio.ru:8074/vseinstrumentym7m128.mp3'
+    stream: 'https://m7m128.hostingradio.ru:8074/vseinstrumentym7m128.mp3',
+    telemost: 'https://telemost.360.yandex.ru/join#b9e64c48-121f-49c2-a96d-e3eeb3ce05fb',
+    advent: 'https://861163.tilda.ws/advent'
   },
   text: {},
   images: {},
