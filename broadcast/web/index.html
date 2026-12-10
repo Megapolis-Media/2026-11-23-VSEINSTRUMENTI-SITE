@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#071521">
-  <title>ВИ.FM — Пульт эфира</title>
+  <title>ВИ FM — Пульт эфира</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/admin.css">
   <script src="/admin.js" defer></script>
@@ -25,9 +25,9 @@
 
   <header class="topbar">
     <div class="shell topbar-inner">
-      <a class="brand" href="/" aria-label="ВИ.FM, пульт эфира">
+      <a class="brand" href="/" aria-label="ВИ FM, пульт эфира">
         <img class="brand-mark" src="/favicon.svg" width="36" height="36" alt="">
-        <span>ВИ<span class="brand-dot">.</span>FM</span>
+        <span>ВИ FM</span>
       </a>
       <div class="connection" id="connection" data-state="waiting" role="status">
         <span class="connection-dot"></span><span id="connection-text">Подключение</span>
@@ -39,7 +39,7 @@
     <section class="hero" aria-labelledby="main-title">
       <div class="hero-copy">
         <h1 id="main-title">Пульт эфира</h1>
-        <p>Новогодний эфир ВИ.FM</p>
+        <p>Новогодний эфир ВИ FM</p>
       </div>
     </section>
 
@@ -87,15 +87,15 @@
           <a class="square" href="/display/nominees" target="_blank" rel="noopener" aria-label="Открыть экран номинаций" title="Открыть экран номинаций"><svg><use href="#arrow"/></svg></a>
         </header>
         <div class="card-content nominee-controls">
-          <label for="nomination-select">Блок номинаций</label>
-          <select id="nomination-select" disabled><option value="">Блоков пока нет</option></select>
+          <label for="nomination-select">Подразделение</label>
+          <select id="nomination-select" disabled><option value="">Подразделений пока нет</option></select>
           <div class="nomination-navigation" role="group" aria-label="Страницы блока" id="nomination-navigation" hidden>
             <button type="button" class="square" id="nomination-previous" aria-label="Предыдущая страница" title="Предыдущая страница" disabled><svg aria-hidden="true"><use href="#previous"/></svg></button>
             <p id="nomination-page" role="status">Страница 1 из 1</p>
             <button type="button" class="square" id="nomination-next" aria-label="Следующая страница" title="Следующая страница" disabled><svg aria-hidden="true"><use href="#next"/></svg></button>
           </div>
           <p class="status-text nominee-status" id="nominee-status" role="status">В эфире · пусто</p>
-          <label for="nominee-select">Карточки блока</label>
+          <label for="nominee-select">Участники</label>
           <div class="input-row">
             <select id="nominee-select" disabled><option value="">Карточек пока нет</option></select>
             <button type="button" class="square" id="add-nominee" aria-label="Добавить участника" title="Добавить участника" disabled><svg aria-hidden="true"><use href="#plus"/></svg></button>
@@ -150,22 +150,21 @@
       </header>
       <div class="dialog-body">
         <div class="form-grid">
-          <label>ФИО<input name="name" maxlength="90" required></label>
-          <label>Блок номинаций<input name="category" list="nomination-categories" maxlength="85" required></label>
+          <label class="form-wide">Подразделение<input name="category" list="nomination-categories" maxlength="85" required></label>
           <datalist id="nomination-categories"></datalist>
+          <label>Имя<input name="firstName" maxlength="45" required></label>
+          <label>Фамилия<input name="lastName" maxlength="45" required></label>
           <label class="form-wide">Должность<input name="role" maxlength="120"></label>
         </div>
-        <p class="helper nomination-form-hint">Выберите существующий блок или введите название нового.</p>
         <div class="photo-row">
           <div class="photo-preview"><img id="photo-preview" alt="Фото участника" hidden><span id="photo-empty">Фото</span></div>
           <div class="photo-fields">
             <label for="nominee-photo">Фото участника</label>
-            <input id="nominee-photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp">
-            <div class="photo-actions"><small>JPG, PNG или WebP · до 8 МБ</small><button type="button" class="text-button" id="remove-photo" hidden>Убрать фото</button></div>
+            <input id="nominee-photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="photo-format photo-framing">
+            <div class="photo-actions"><small id="photo-format">Рекомендуем 1200 × 900 px (4:3) · JPG, PNG или WebP · до 8 МБ</small><button type="button" class="text-button" id="remove-photo" hidden>Убрать фото</button></div>
+            <p class="helper" id="photo-framing">Лицо ближе к центру, с запасом кадра вокруг головы.</p>
           </div>
         </div>
-        <div class="field-heading"><h3>Дополнительные подписи</h3><button type="button" class="text-button" id="add-field"><svg><use href="#plus"/></svg> Добавить строку</button></div>
-        <div id="field-list"></div>
         <p class="inline-error" id="form-error" role="alert" hidden></p>
       </div>
       <footer class="dialog-footer">

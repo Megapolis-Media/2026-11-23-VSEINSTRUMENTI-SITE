@@ -2,7 +2,7 @@
 
 Сайт новогоднего телерадиоэфира ВсеИнструменты.ру. Прямой эфир запланирован на 22 декабря 2026 года, 11:00–15:00 МСК. Интерфейс собран по десктопному и мобильному макетам, с оригинальными слоями Figma и фирменным шрифтом VI Sans.
 
-[ВИ.FM — локальный пульт эфира](broadcast/README.md) для Windows. [Скачать портативный выпуск](https://github.com/Megapolis-Media/2026-11-23-VSEINSTRUMENTI-SITE/releases/tag/vi-fm-studio-v1.1.2).
+[ВИ FM — локальный пульт эфира](broadcast/README.md) для Windows. [Скачать портативный выпуск](https://github.com/Megapolis-Media/2026-11-23-VSEINSTRUMENTI-SITE/releases/tag/vi-fm-studio-v1.1.2).
 
 ## Локальный запуск
 

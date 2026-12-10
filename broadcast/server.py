@@ -1,4 +1,4 @@
-"""Loopback controls and optional read-only LAN displays for ВИ.FM."""
+"""Loopback controls and optional read-only LAN displays for ВИ FM."""
 
 import argparse
 import base64
@@ -60,6 +60,24 @@ def field(value, name, limit, required=False):
     return value
 
 
+def legacy_name_parts(name):
+    parts = name.split()
+    if not parts:
+        return "", ""
+    patronymic_endings = ("ович", "евич", "овна", "евна", "ична", "инична")
+    if len(parts) == 3:
+        if parts[1].casefold().endswith(patronymic_endings):
+            return parts[0], parts[2]
+        if parts[2].casefold().endswith(patronymic_endings):
+            return parts[1], parts[0]
+    return parts[0], " ".join(parts[1:])
+
+
+def normalize_nominee(nominee):
+    first, last = legacy_name_parts(nominee["name"])
+    return {"firstName": first, "lastName": last, **nominee}
+
+
 def photo_bytes(value):
     if not isinstance(value, str):
         raise ActionError("Выберите фото в формате JPG, PNG или WebP.")
@@ -96,7 +114,7 @@ class Studio:
             catalog = json.loads(self.catalog_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             catalog = {}
-        self.nominees = catalog.get("nominees", [])
+        self.nominees = [normalize_nominee(nominee) for nominee in catalog.get("nominees", [])]
         self.preferred_device = catalog.get("device", "")
         variant = catalog.get("captionVariant")
         if type(variant) is not int or variant not in CAPTION_VARIANTS:
@@ -179,7 +197,14 @@ class Studio:
     def save_nominee(self, form):
         id_ = form.get("id")
         existing = self.find_nominee(id_) if id_ else None
-        details = form.get("details", [])
+        if "firstName" in form or "lastName" in form:
+            first = field(form.get("firstName", ""), "Имя", 45, required=True)
+            last = field(form.get("lastName", ""), "Фамилия", 45, required=True)
+            name = f"{first} {last}"
+        else:
+            name = field(form.get("name", ""), "Имя и фамилия", 90, required=True)
+            first, last = legacy_name_parts(name)
+        details = form.get("details", existing.get("details", []) if existing else [])
         if not isinstance(details, list) or len(details) > 8:
             raise ActionError("В карточке может быть до восьми дополнительных строк.")
         values = []
@@ -191,8 +216,8 @@ class Studio:
             if label or content:
                 values.append({"label": label, "text": content})
         nominee = dict(id=existing["id"] if existing else uuid.uuid4().hex,
-                       name=field(form.get("name", ""), "ФИО", 90, required=True),
-                       category=field(form.get("category", ""), "Блок номинаций", 85, required=True),
+                       name=name, firstName=first, lastName=last,
+                       category=field(form.get("category", ""), "Подразделение", 85, required=True),
                        role=field(form.get("role", ""), "Должность", 120),
                        details=values, photo=existing["photo"] if existing else "")
         upload = form.get("photoData")
@@ -231,12 +256,17 @@ class Studio:
                 return
             page = min(page, page_count)
         elif not page_count:
-            raise ActionError("Блок номинаций не найден.", HTTPStatus.NOT_FOUND)
+            raise ActionError("Подразделение не найдено.", HTTPStatus.NOT_FOUND)
         elif type(page) is not int or not 1 <= page <= page_count:
             raise ActionError(f"Выберите страницу от 1 до {page_count}.")
         start = (page - 1) * NOMINEES_PER_PAGE
+        visible_nominees = [
+            dict(id=item["id"], name=" ".join(filter(None, (item["firstName"], item["lastName"]))),
+                 role=item["role"], photo=item["photo"])
+            for item in nominees[start : start + NOMINEES_PER_PAGE]
+        ]
         self.set_nomination(dict(category=category, page=page, pageCount=page_count,
-                                 nominees=nominees[start : start + NOMINEES_PER_PAGE]))
+                                 nominees=visible_nominees))
 
     def set_nomination(self, nomination):
         previous = self.nomination
@@ -333,7 +363,7 @@ class Studio:
             elif command == "nominee.save":
                 saved = self.save_nominee(form)
             elif command == "nominee.show":
-                category = field(form.get("category", ""), "Блок номинаций", 85, required=True)
+                category = field(form.get("category", ""), "Подразделение", 85, required=True)
                 self.show_nomination(category, form.get("page", 1))
             elif command == "nominee.hide":
                 self.hide_nomination()

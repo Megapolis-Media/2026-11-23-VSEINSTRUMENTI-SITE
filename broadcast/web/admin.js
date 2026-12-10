@@ -11,7 +11,6 @@ const nomineeSelect = byId("nominee-select");
 const dialog = byId("nominee-dialog");
 const form = byId("nominee-form");
 const fileInput = byId("nominee-photo");
-const fields = byId("field-list");
 const digitButtons = [...document.querySelectorAll("[data-digit]")];
 const slots = [...byId("digit-slots").children];
 const previews = [...document.querySelectorAll(".monitor iframe")];
@@ -73,9 +72,13 @@ function selectedNominee() {
   return state?.nominees.find((nominee) => nominee.id === nomineeSelect.value);
 }
 
+function nomineeName({ firstName, lastName }) {
+  return [firstName, lastName].filter(Boolean).join(" ");
+}
+
 function updateNominations() {
   const nominees = state?.nominees ?? [];
-  const signature = JSON.stringify(nominees.map(({ id, name, category }) => [id, name, category]));
+  const signature = JSON.stringify(nominees.map(nominee => [nominee.id, nomineeName(nominee), nominee.category]));
   if (catalogSignature === signature) return;
   catalogSignature = signature;
   const category = nominationSelect.value;
@@ -87,7 +90,7 @@ function updateNominations() {
   const categories = [...nominations.keys()];
   nominationSelect.replaceChildren(...(categories.length
     ? categories.map(name => new Option(name, name))
-    : [new Option("Блоков пока нет", "")]));
+    : [new Option("Подразделений пока нет", "")]));
   byId("nomination-categories").replaceChildren(...categories.map(name => new Option(name, name)));
   if (nominations.has(category)) {
     nominationSelect.value = category;
@@ -112,10 +115,10 @@ function drawNominees() {
   updateNominations();
   const { nominees, live, onAir, pageCount, page } = nominationControls();
   plannedPage = page;
-  const signature = JSON.stringify(nominees.map(({ id, name }) => [id, name]));
+  const signature = JSON.stringify(nominees.map(nominee => [nominee.id, nomineeName(nominee)]));
   if (nomineeOptionsSignature !== signature) {
     const previous = nomineeSelect.value;
-    const options = nominees.map(({ id, name }) => new Option(name, id));
+    const options = nominees.map(nominee => new Option(nomineeName(nominee), nominee.id));
     nomineeSelect.replaceChildren(...(options.length ? options : [new Option("Карточек пока нет", "")]));
     if (nominees.some(({ id }) => id === previous)) nomineeSelect.value = previous;
     nomineeOptionsSignature = signature;
@@ -292,53 +295,22 @@ function releasePhoto() {
   draftPhoto = "";
 }
 
-function createField({ label = "", text = "" } = {}, focus = false) {
-  if (fields.children.length >= 8) return;
-  const row = document.createElement("div");
-  row.className = "extra-field";
-  for (const [title, value, limit] of [["Название", label, 60], ["Подпись", text, 180]]) {
-    const wrapper = document.createElement("label");
-    wrapper.textContent = title;
-    const input = document.createElement("input");
-    input.value = value;
-    input.maxLength = limit;
-    wrapper.append(input);
-    row.append(wrapper);
-  }
-  const button = byId("close-dialog").cloneNode(true);
-  button.removeAttribute("id");
-  button.setAttribute("aria-label", "Убрать строку");
-  button.title = "Убрать строку";
-  button.addEventListener("click", () => {
-    row.remove();
-    byId("add-field").disabled = false;
-    byId("add-field").focus();
-  });
-  row.append(button);
-  fields.append(row);
-  byId("add-field").disabled = fields.children.length >= 8;
-  if (focus) row.querySelector("input").focus();
-}
-
 function openEditor(nominee) {
   editingId = nominee?.id ?? null;
   savedPhoto = nominee?.photo ?? "";
   releasePhoto();
   removePhoto = false;
   form.reset();
-  for (const field of ["name", "category", "role"]) {
+  for (const field of ["firstName", "lastName", "category", "role"]) {
     form.elements.namedItem(field).value = nominee?.[field] ?? "";
   }
   if (!nominee) form.elements.namedItem("category").value = nominationSelect.value;
-  fields.replaceChildren();
-  for (const detail of nominee?.details ?? []) createField(detail);
-  byId("add-field").disabled = fields.children.length >= 8;
   byId("dialog-title").textContent = nominee ? "Редактировать карточку" : "Новая карточка";
   byId("delete-nominee").hidden = !nominee;
   message(byId("form-error"));
   displayPhoto();
   dialog.showModal();
-  form.elements.namedItem("name").focus();
+  form.elements.namedItem("firstName").focus();
 }
 
 function fileBase64(file) {
@@ -412,7 +384,6 @@ dialog.addEventListener("cancel", (event) => {
   if (editorBusy) event.preventDefault();
 });
 dialog.addEventListener("close", releasePhoto);
-byId("add-field").addEventListener("click", () => createField(undefined, true));
 
 fileInput.addEventListener("change", () => {
   const file = fileInput.files[0];
@@ -448,10 +419,6 @@ form.addEventListener("submit", async (event) => {
     delete payload.photo;
     payload.id = editingId;
     payload.removePhoto = removePhoto;
-    payload.details = Array.from(fields.children, (row) => {
-      const [label, text] = row.querySelectorAll("input");
-      return { label: label.value, text: text.value };
-    });
     if (fileInput.files[0]) payload.photoData = await fileBase64(fileInput.files[0]);
     const result = await action("nominee.save", payload, byId("form-error"));
     if (result) {
