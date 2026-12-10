@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Настройки эфира · ВИ.FM</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/admin.css">
+  <script type="module" src="/admin.js"></script>
+</head>
+<body>
+  <main class="admin container">
+    <header><h1>Настройки эфира ВИ.FM</h1><a class="button button-white" href="/">Открыть сайт</a></header>
+    <p class="admin-status feedback" id="admin-status" role="status" hidden></p>
+    <form id="admin-form" hidden>
+      <details open><summary>Режим и блоки</summary>
+        <div class="admin-fields">
+          <label>Состояние сайта<select name="phase"><option value="main">Основное</option><option value="after">После эфира</option></select></label>
+          <label class="check"><input name="chatOpen" type="checkbox"> Принимать сообщения чата</label>
+          <label class="check"><input name="moderate" type="checkbox"> Премодерация чата</label>
+          <label class="check"><input name="demoRadio" type="checkbox"> Тестовая мелодия, пока не задана ссылка на поток</label>
+          <div class="admin-sections" id="admin-sections"></div>
+        </div>
+      </details>
+      <details><summary>Плееры и ссылки</summary><div class="admin-fields" id="admin-links"></div></details>
+      <details><summary>Тексты страницы</summary><div class="admin-fields" id="admin-text"></div></details>
+      <details><summary>Изображения</summary><div class="admin-fields" id="admin-images"></div></details>
+      <details><summary>Вопросы и результаты теста</summary><div class="admin-fields" id="admin-quiz"></div></details>
+      <details><summary>Аудиоархив</summary>
+        <div class="admin-fields"><div id="admin-archive"></div><button class="button button-white" id="add-record" type="button">Добавить запись</button></div>
+      </details>
+      <div class="admin-save"><button class="button" type="submit">Сохранить настройки</button></div>
+    </form>
+    <section class="admin-data">
+      <h2>Модерация чата</h2>
+      <button class="button button-white" type="button" id="refresh-data">Обновить список</button>
+      <ul id="admin-chat"></ul>
+      <h2>Музыкальные заявки</h2>
+      <p id="sheets-status"></p>
+      <ul id="admin-music"></ul>
+    </section>
+  </main>
+</body>
+</html>

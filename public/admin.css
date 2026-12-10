@@ -1,0 +1,28 @@
+.admin { max-width: 1040px; padding-block: 40px 70px; }
+.admin header { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 24px; }
+.admin h1 { font-size: clamp(28px, 4vw, 44px); line-height: 1.15; }
+.admin h2 { font-size: 28px; margin: 18px 0 12px; }
+.admin details, .admin-data, .record-settings {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+  margin-top: 12px;
+}
+.admin summary { padding: 14px 20px; cursor: pointer; font-size: 21px; font-weight: 600; }
+.admin-fields, .admin-data, .record-settings { padding: 16px 20px; }
+.admin-fields { display: grid; gap: 12px; }
+.admin-fields label { display: grid; gap: 5px; }
+.admin-fields textarea { min-height: 66px; resize: vertical; }
+.admin-fields .check { display: flex; align-items: center; gap: 8px; }
+.check input { display: inline-block; width: 18px; height: 18px; min-height: 0; accent-color: var(--red); }
+.admin-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.admin-save { position: sticky; bottom: 0; z-index: 2; padding-block: 14px; background: var(--page); }
+.admin-data ul { padding: 8px 0; list-style: none; }
+.admin-data li { padding: 12px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.admin-data li small { color: var(--soft); }
+.admin .button { min-height: 42px; }
+.admin-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.admin-file { font-size: 14px; background: none; border: 0; color: white; padding: 5px 0; min-height: 0; }
+.admin-status:not([hidden]) { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+.record-settings { display: grid; gap: 10px; }
+@media (max-width: 600px) { .admin header { flex-wrap: wrap; } }

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071521">
+  <title>ВИ.FM — Пульт эфира</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body>
+  <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-3 0h6"/></symbol>
+    <symbol id="award" viewBox="0 0 24 24"><circle cx="12" cy="9" r="5.5"/><path d="m8 13-2 8 6-3 6 3-2-8m-4-7v6m-3-3h6"/></symbol>
+    <symbol id="balls" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><circle cx="6.8" cy="16.7" r="4"/><circle cx="17.2" cy="16.7" r="4"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M19.5 9A8 8 0 1 0 20 14m0-10v5h-5"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="previous" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="/" aria-label="ВИ.FM, пульт эфира">
+        <img class="brand-mark" src="/favicon.svg" width="36" height="36" alt="">
+        <span>ВИ<span class="brand-dot">.</span>FM</span>
+      </a>
+      <div class="connection" id="connection" data-state="waiting" role="status">
+        <span class="connection-dot"></span><span id="connection-text">Подключение</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="hero" aria-labelledby="main-title">
+      <div class="hero-copy">
+        <h1 id="main-title">Пульт эфира</h1>
+        <p>Новогодний эфир ВИ.FM</p>
+      </div>
+    </section>
+
+    <div class="section-title">
+      <h2>Управление эфиром</h2>
+      <p>Каждый экран открывается в отдельном окне.</p>
+    </div>
+
+    <div class="control-grid">
+      <section class="control-card" aria-labelledby="caption-heading">
+        <header class="card-header">
+          <div class="card-heading"><span class="card-icon"><svg><use href="#mic"/></svg></span><h3 id="caption-heading">Бегущая строка</h3></div>
+          <a class="square" href="/display/captions" target="_blank" rel="noopener" aria-label="Открыть экран бегущей строки" title="Открыть экран бегущей строки"><svg><use href="#arrow"/></svg></a>
+        </header>
+        <div class="card-content caption-controls">
+          <label for="audio-input">Аудиовход</label>
+          <div class="input-row">
+            <select id="audio-input" disabled><option value="">Поиск устройств…</option></select>
+            <button type="button" class="square" id="refresh-devices" aria-label="Обновить список аудиовходов" title="Обновить список аудиовходов"><svg><use href="#refresh"/></svg></button>
+          </div>
+          <div class="audio-status">
+            <span class="status-text" id="capture-status" role="status">Захват остановлен</span>
+            <meter min="0" max="1" value="0" id="audio-level" aria-label="Уровень входного сигнала"></meter>
+          </div>
+          <p class="control-label" id="caption-variant-label">Анимация строки</p>
+          <div class="caption-variants" id="caption-variants" role="group" aria-labelledby="caption-variant-label">
+            <button type="button" class="button secondary" data-caption-variant="1" aria-pressed="false" disabled>1 · Появление</button>
+            <button type="button" class="button secondary" data-caption-variant="2" aria-pressed="true" disabled>2 · Въезд</button>
+          </div>
+          <div class="caption-tools">
+            <p class="caption-sample" id="caption-sample">Распознанная речь появится здесь.</p>
+            <a class="text-button" id="caption-demo" href="/display/captions?demo=1&amp;variant=2" target="_blank" rel="noopener" title="Открыть тест выбранного варианта без микрофона">Тест строки<svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+          <p class="inline-error" id="audio-error" role="status" hidden></p>
+        </div>
+        <footer class="card-actions">
+          <button type="button" class="button primary grow" id="capture" disabled>Запустить</button>
+          <button type="button" class="button secondary" id="toggle-caption" disabled>Скрыть строку</button>
+        </footer>
+      </section>
+
+      <section class="control-card" aria-labelledby="nominee-heading">
+        <header class="card-header">
+          <div class="card-heading"><span class="card-icon"><svg><use href="#award"/></svg></span><h3 id="nominee-heading">Номинации</h3></div>
+          <a class="square" href="/display/nominees" target="_blank" rel="noopener" aria-label="Открыть экран номинаций" title="Открыть экран номинаций"><svg><use href="#arrow"/></svg></a>
+        </header>
+        <div class="card-content nominee-controls">
+          <label for="nomination-select">Блок номинаций</label>
+          <select id="nomination-select" disabled><option value="">Блоков пока нет</option></select>
+          <div class="nomination-navigation" role="group" aria-label="Страницы блока" id="nomination-navigation" hidden>
+            <button type="button" class="square" id="nomination-previous" aria-label="Предыдущая страница" title="Предыдущая страница" disabled><svg aria-hidden="true"><use href="#previous"/></svg></button>
+            <p id="nomination-page" role="status">Страница 1 из 1</p>
+            <button type="button" class="square" id="nomination-next" aria-label="Следующая страница" title="Следующая страница" disabled><svg aria-hidden="true"><use href="#next"/></svg></button>
+          </div>
+          <p class="status-text nominee-status" id="nominee-status" role="status">В эфире · пусто</p>
+          <label for="nominee-select">Карточки блока</label>
+          <div class="input-row">
+            <select id="nominee-select" disabled><option value="">Карточек пока нет</option></select>
+            <button type="button" class="square" id="add-nominee" aria-label="Добавить участника" title="Добавить участника" disabled><svg aria-hidden="true"><use href="#plus"/></svg></button>
+          </div>
+          <button type="button" class="text-button" id="edit-nominee" hidden>Редактировать карточку</button>
+        </div>
+        <footer class="card-actions">
+          <button type="button" class="button primary grow" id="show-nominee" disabled>Показать блок</button>
+          <button type="button" class="button secondary" id="hide-nominee" disabled>Скрыть</button>
+        </footer>
+      </section>
+
+      <section class="control-card" aria-labelledby="digit-heading">
+        <header class="card-header">
+          <div class="card-heading"><span class="card-icon"><svg><use href="#balls"/></svg></span><h3 id="digit-heading">Три шара</h3></div>
+          <a class="square" href="/display/digits" target="_blank" rel="noopener" aria-label="Открыть экран розыгрыша" title="Открыть экран розыгрыша"><svg><use href="#arrow"/></svg></a>
+        </header>
+        <div class="card-content digits-controls">
+          <div class="digit-line">
+            <span id="digit-status" class="status-text" role="status">В эфире · 0 из 3</span>
+            <div class="digit-slots" id="digit-slots" aria-hidden="true"><span>–</span><span>–</span><span>–</span></div>
+          </div>
+          <div class="keypad" id="keypad" role="group" aria-label="Добавить цифру">
+            <button type="button" data-digit="1" disabled>1</button><button type="button" data-digit="2" disabled>2</button><button type="button" data-digit="3" disabled>3</button><button type="button" data-digit="4" disabled>4</button><button type="button" data-digit="5" disabled>5</button>
+            <button type="button" data-digit="6" disabled>6</button><button type="button" data-digit="7" disabled>7</button><button type="button" data-digit="8" disabled>8</button><button type="button" data-digit="9" disabled>9</button><button type="button" data-digit="0" disabled>0</button>
+          </div>
+        </div>
+        <footer class="card-actions">
+          <button type="button" class="button secondary grow" id="clear-digits" disabled>Очистить пул</button>
+        </footer>
+      </section>
+    </div>
+    <p class="global-error inline-error" id="action-error" role="alert" hidden></p>
+
+    <section class="monitor" aria-labelledby="monitor-heading">
+      <div class="section-title">
+        <h2 id="monitor-heading"><svg><use href="#monitor"/></svg>Предпросмотр</h2>
+      </div>
+      <div class="monitor-grid">
+        <figure><iframe src="/display/captions?preview=1" title="Предпросмотр бегущей строки" tabindex="-1"></iframe><figcaption>Бегущая строка</figcaption></figure>
+        <figure><iframe src="/display/nominees?preview=1" title="Предпросмотр номинаций" tabindex="-1"></iframe><figcaption>Номинации</figcaption></figure>
+        <figure><iframe src="/display/digits?preview=1" title="Предпросмотр розыгрыша" tabindex="-1"></iframe><figcaption>Три шара</figcaption></figure>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="nominee-dialog" aria-labelledby="dialog-title">
+    <form id="nominee-form">
+      <header class="dialog-header">
+        <h2 id="dialog-title">Новая карточка</h2>
+        <button type="button" class="square" id="close-dialog" aria-label="Закрыть"><svg><use href="#close"/></svg></button>
+      </header>
+      <div class="dialog-body">
+        <div class="form-grid">
+          <label>ФИО<input name="name" maxlength="90" required></label>
+          <label>Блок номинаций<input name="category" list="nomination-categories" maxlength="85" required></label>
+          <datalist id="nomination-categories"></datalist>
+          <label class="form-wide">Должность<input name="role" maxlength="120"></label>
+        </div>
+        <p class="helper nomination-form-hint">Выберите существующий блок или введите название нового.</p>
+        <div class="photo-row">
+          <div class="photo-preview"><img id="photo-preview" alt="Фото участника" hidden><span id="photo-empty">Фото</span></div>
+          <div class="photo-fields">
+            <label for="nominee-photo">Фото участника</label>
+            <input id="nominee-photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp">
+            <div class="photo-actions"><small>JPG, PNG или WebP · до 8 МБ</small><button type="button" class="text-button" id="remove-photo" hidden>Убрать фото</button></div>
+          </div>
+        </div>
+        <div class="field-heading"><h3>Дополнительные подписи</h3><button type="button" class="text-button" id="add-field"><svg><use href="#plus"/></svg> Добавить строку</button></div>
+        <div id="field-list"></div>
+        <p class="inline-error" id="form-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-footer">
+        <button type="button" class="text-button danger" id="delete-nominee" hidden>Удалить карточку</button>
+        <div class="dialog-actions">
+          <button type="button" class="button secondary" id="cancel-dialog">Отмена</button>
+          <button class="button primary" id="save-nominee" type="submit">Сохранить</button>
+        </div>
+      </footer>
+    </form>
+  </dialog>
+</body>
+</html>

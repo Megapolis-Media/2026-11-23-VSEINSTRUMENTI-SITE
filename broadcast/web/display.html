@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ВИ.FM · Эфир</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/display.css">
+  <script src="/display.js" defer></script>
+</head>
+<body>
+  <main class="stage" id="stage"></main>
+
+  <template id="caption-template">
+    <section class="caption" data-variant="2" aria-label="Субтитры" hidden>
+      <span class="caption__brand" aria-hidden="true">ВИ.FM</span>
+      <div class="caption__viewport">
+        <div class="caption__line"><p class="caption__track"></p></div>
+      </div>
+    </section>
+  </template>
+
+  <template id="nomination-template">
+    <section class="nomination" aria-label="Номинации">
+      <header class="nomination__header">
+        <h1 class="nomination__title"></h1>
+        <p class="nomination__page" hidden></p>
+      </header>
+      <div class="nomination__cards"></div>
+    </section>
+  </template>
+
+  <template id="nominee-template">
+    <article class="nominee">
+      <div class="nominee__portrait">
+        <span class="nominee__initials" aria-hidden="true"></span>
+        <img class="nominee__photo" alt="" decoding="async" hidden>
+      </div>
+      <div class="nominee__copy">
+        <h2 class="nominee__name"></h2>
+        <p class="nominee__role"></p>
+        <dl class="nominee__details" hidden>
+          <div class="nominee__detail"><dt></dt> <dd></dd></div>
+        </dl>
+      </div>
+    </article>
+  </template>
+
+  <template id="digits-template">
+    <ol class="balls" aria-label="Цифры розыгрыша" hidden>
+      <li class="balls__slot"></li>
+      <li class="balls__slot"></li>
+      <li class="balls__slot"></li>
+    </ol>
+  </template>
+</body>
+</html>
