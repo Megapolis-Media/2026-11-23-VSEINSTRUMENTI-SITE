@@ -146,7 +146,8 @@ input::placeholder { color: #62798b; opacity: 1; }
 .hero-brand h1 {
   font-weight: 600;
   font-size: 10.1138cqw;
-  line-height: normal;
+  /* Keep the title compact when the browser ignores text-box-trim. */
+  line-height: .8;
   text-box-trim: trim-both;
   text-box-edge: cap alphabetic;
   letter-spacing: -.3034cqw;
