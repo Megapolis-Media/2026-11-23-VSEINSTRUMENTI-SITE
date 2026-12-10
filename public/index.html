@@ -29,7 +29,6 @@
   <header class="site-header" data-section="header">
     <div class="header-inner">
       <picture class="brand"><source media="(max-width: 720px)" srcset="/assets/vi/vi-header-mobile.svg"><img data-image="header-logo" src="/assets/vi/vi-header.svg" alt="ВсеИнструменты.ру"></picture>
-      <button class="support-trigger" id="support-trigger" type="button" aria-haspopup="dialog" hidden>Техподдержка</button>
       <div class="broadcast-contacts" data-main>
         <a class="social telemost" data-link="telemost" href="https://telemost.360.yandex.ru/join#b9e64c48-121f-49c2-a96d-e3eeb3ce05fb" target="_blank" rel="noopener noreferrer" aria-label="Открыть встречу в Яндекс Телемосте"><img src="/assets/vi/telemost.svg" alt=""></a>
         <a class="social header-phone-icon" href="tel:88002000830" aria-label="Позвонить в эфир"><img src="/assets/vi/phone.svg" alt=""></a>
@@ -207,7 +206,10 @@
   <footer class="site-footer" data-section="footer">
     <div class="container footer-inner">
       <picture class="brand"><source media="(max-width: 720px)" srcset="/assets/vi/vi-footer-mobile.svg" data-replay-src="/assets/vi/vi-footer-after-mobile.svg"><img src="/assets/vi/vi-footer.svg" data-replay-src="/assets/vi/vi-footer-after.svg" data-image="footer-logo" alt="ВсеИнструменты.ру"></picture>
-      <picture class="studio-logo"><source media="(max-width: 720px)" srcset="/assets/vi/megapolis-mobile.svg" data-replay-src="/assets/vi/megapolis-after-mobile.svg"><img src="/assets/vi/megapolis.svg" data-replay-src="/assets/vi/megapolis-after.svg" data-image="megapolis-logo" alt="Мегаполис Медиа"></picture>
+      <div class="footer-studio">
+        <megapolis-support id="footer-support" hidden></megapolis-support>
+        <picture class="studio-logo"><source media="(max-width: 720px)" srcset="/assets/vi/megapolis-mobile.svg" data-replay-src="/assets/vi/megapolis-after-mobile.svg"><img src="/assets/vi/megapolis.svg" data-replay-src="/assets/vi/megapolis-after.svg" data-image="megapolis-logo" alt="Мегаполис Медиа"></picture>
+      </div>
     </div>
   </footer>
   <aside class="radio-dock panel" id="radio-dock" aria-label="Радио ВИ.FM" hidden>
@@ -221,65 +223,5 @@
     </button>
     <p class="radio-dock-status feedback" id="radio-dock-status" role="status"></p>
   </aside>
-  <dialog class="support-dialog" id="support-dialog" aria-labelledby="support-title">
-    <header class="support-header">
-      <h2 id="support-title">Техподдержка</h2>
-      <form method="dialog"><button class="support-close" aria-label="Закрыть техподдержку" autofocus>×</button></form>
-    </header>
-    <p class="feedback support-notice" id="support-status" role="status" hidden></p>
-    <section class="support-view" data-support-view="history" hidden>
-      <h3>Мои обращения</h3>
-      <ul class="support-tickets" id="support-tickets"></ul>
-      <div class="support-actions">
-        <button class="button" type="button" id="support-new">Новое обращение</button>
-        <button class="text-button" type="button" id="support-more" hidden>Показать ещё</button>
-      </div>
-    </section>
-    <form class="support-view" data-support-view="new" id="support-new-form" hidden>
-      <div class="support-fields" id="support-identity">
-        <label>Имя<input name="name" autocomplete="name" maxlength="120" required></label>
-        <label>Email<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
-      </div>
-      <label>Тема<select name="subject" required>
-        <option value="">Выберите тему</option>
-        <option>Технический вопрос</option>
-        <option>Общий вопрос</option>
-      </select></label>
-      <label>Сообщение<textarea name="message" rows="3" maxlength="4000" required></textarea></label>
-      <p class="support-note">Имя, email и переписка передаются службе поддержки Мегаполис Медиа. Для доступа к истории используется cookie сайта.</p>
-      <div class="support-actions">
-        <button class="button" type="submit">Отправить обращение</button>
-        <button class="text-button" type="button" id="support-restore">У меня есть код</button>
-        <button class="text-button" type="button" id="support-new-back" hidden>Мои обращения</button>
-      </div>
-    </form>
-    <form class="support-view" data-support-view="restore" id="support-restore-form" hidden>
-      <label>Код восстановления<input name="recoveryCode" maxlength="4" minlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
-      <div class="support-actions">
-        <button class="button" type="submit">Восстановить</button>
-        <button class="text-button" type="button" id="support-restore-back">Назад</button>
-      </div>
-    </form>
-    <section class="support-view support-conversation" data-support-view="chat" hidden>
-      <div class="support-chat-heading">
-        <h3 id="support-subject" tabindex="-1"></h3>
-        <span class="support-note" id="support-ticket-status"></span>
-      </div>
-      <ul class="support-messages" id="support-messages" role="log" aria-label="Переписка"></ul>
-      <form class="support-reply" id="support-reply-form">
-        <label>Сообщение<textarea name="message" rows="2" maxlength="4000" required></textarea></label>
-        <button class="button" type="submit">Отправить</button>
-      </form>
-      <div class="support-actions">
-        <button class="text-button" type="button" id="support-chat-back">Мои обращения</button>
-        <button class="text-button" type="button" id="support-show-code">Показать код восстановления</button>
-      </div>
-      <div class="support-recovery" id="support-code" hidden>
-        <strong>Сохраните код <code id="support-code-value"></code></strong>
-        <button class="text-button" type="button" id="support-copy-code">Скопировать</button>
-        <p class="support-note" id="support-code-expires"></p>
-      </div>
-    </section>
-  </dialog>
 </body>
 </html>

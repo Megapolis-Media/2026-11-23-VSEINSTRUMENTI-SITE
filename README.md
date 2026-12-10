@@ -41,7 +41,7 @@ docker compose up --build --wait
 
 ## Техподдержка
 
-Кнопка «Техподдержка» открывает гостевой чат Megapolis Support. Посетитель отправляет имя, email, тему и сообщение, получает ответы на сайте и может открыть прежнюю переписку по коду восстановления. При отправке форма сообщает, кому передаются данные.
+Кнопка «Поддержка» в подвале рядом с логотипом «Мегаполис Медиа» открывает штатный гостевой чат Megapolis Support. Посетитель отправляет имя, email, тему и сообщение, получает ответы на сайте и может открыть прежнюю переписку по коду восстановления.
 
 1. Создайте отдельный API-ключ для ВИ FM в Megapolis Support. Добавьте его как `SUPPORT_API_KEY` в закрытое окружение сервера.
 2. Укажите `SUPPORT_SITE_ORIGIN=https://radio-vi.ru` и `SUPPORT_API_URL=https://help.megapolis.media/websites`. Для запуска без Docker установите зависимости через `pnpm install --frozen-lockfile` и запустите `node --env-file=.env scripts/dev.mjs`.
@@ -50,7 +50,7 @@ docker compose up --build --wait
 
 Без ключа кнопка скрыта. Для локальной проверки используйте тестовый ключ и локальный экземпляр платформы. Укажите в `SUPPORT_SITE_ORIGIN` точный адрес предпросмотра, включая порт.
 
-Серверный мост и SDK взяты из [инструкции Megapolis Support](https://help.megapolis.media/websites/integration/). Они находятся в `server/support-adapter.mjs` и `public/support-client.js`.
+Серверный мост в `server/support-adapter.mjs` и [сборка виджета v1.4.0](public/assets/vendor/megapolis-support/v1.4.0.js) взяты из [инструкции Megapolis Support](https://help.megapolis.media/websites/integration/). `public/support-widget.js` размещает штатную кнопку в подвале. При обновлении сборки проверьте расположение кнопки и открытие чата.
 
 ## Google Таблица для музыкальных заявок
 
