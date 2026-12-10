@@ -44,7 +44,7 @@ function settingLink(value, key) {
       if (key !== 'facecast' || /(^|\.)facecast\.(net|ru)$/.test(parsed.hostname)) return parsed.href
     }
   }
-  const message = key === 'facecast' ? 'Укажите ссылку из кода встраивания Facecast.'
+  const message = key === 'facecast' ? 'Укажите HTTPS-ссылку на эфир Facecast.'
     : `Проверьте HTTPS-адрес в поле «${linkLabels[key]}».`
   throw Object.assign(new Error(message), { status: 400 })
 }

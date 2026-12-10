@@ -28,7 +28,7 @@
 .admin-button:disabled { opacity: .6; }
 .admin-button-danger { border-color: #9e5363; background: #482734; color: #ffd5d9; }
 .admin-button-danger:hover:not(:disabled) { background: #612e3e; }
-.admin-page input:not([type="checkbox"]), .admin-page select {
+.admin-page input:not([type="checkbox"]) {
   min-height: 46px;
   padding: 9px 12px;
   border-color: #527895;
@@ -40,7 +40,6 @@
 .admin-page label { display: grid; min-width: 0; gap: 6px; font-weight: 600; }
 .admin-page input { font-weight: 450; }
 .admin-page h1 { font-size: clamp(32px, 5vw, 52px); line-height: 1.12; letter-spacing: -.025em; }
-.admin-page h2 { font-size: clamp(22px, 3vw, 27px); line-height: 1.18; }
 .admin-page h3 { font-size: 19px; line-height: 1.25; }
 .admin-muted { color: var(--soft); font-size: 15px; }
 .admin-notice { color: #b7efce; font-size: 15px; overflow-wrap: anywhere; }
@@ -49,6 +48,30 @@
 .admin-title { margin: 26px 0 20px; }
 .admin-brand-name { color: var(--soft); font-weight: 700; letter-spacing: .12em; margin-bottom: 4px; }
 #admin-status:not(:empty) { margin-bottom: 14px; }
+.admin-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.admin-tabs button {
+  min-width: 0;
+  min-height: 46px;
+  padding: 8px 12px;
+  border: 1px solid #6f9cbb59;
+  border-radius: 9px;
+  background: #102a3f;
+  color: #d3e2ef;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.admin-tabs button:hover { background: #193b55; }
+.admin-tabs button[aria-selected="true"] {
+  border-color: #79a8c9;
+  background: #193b55;
+  box-shadow: inset 0 -3px var(--red);
+  color: #fff;
+}
 .admin-panel {
   min-width: 0;
   display: grid;
@@ -58,13 +81,45 @@
   border-radius: 15px;
   background: #0c263b;
 }
-.admin-panel + .admin-panel { margin-top: 16px; }
 .admin-form, .admin-fields { display: grid; gap: 14px; }
 .admin-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; }
-.phase-form { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; }
-.phase-form > :first-child { margin-right: auto; }
-.phase-form select { width: auto; font-weight: 600; }
-#phase-status { margin-top: 5px; }
+#phase { gap: 10px; }
+.admin-current-phase { font-size: clamp(20px, 3vw, 27px); font-weight: 700; }
+.phase-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: min(100%, 430px);
+  margin-top: 4px;
+}
+.phase-button {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 54px;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.phase-button[aria-pressed="true"], .phase-button[aria-pressed="true"]:hover {
+  border-color: #88b8db;
+  background: #245679;
+  cursor: default;
+}
+.phase-button[aria-disabled="true"] { cursor: wait; }
+.phase-button[data-holding]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: #b51a29;
+  transform-origin: left center;
+  animation: phase-fill var(--phase-hold-duration) linear both;
+}
+@keyframes phase-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
 .admin-checks label { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
 .admin-checks input { margin: 0; width: 19px; height: 19px; min-height: 0; accent-color: var(--red); }
 .admin-chat { list-style: none; padding: 0; }
@@ -139,6 +194,7 @@
 
 @media (max-width: 720px) {
   .admin-shell, .login-shell { width: calc(100% - 32px); }
+  .admin-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-fields { grid-template-columns: minmax(0, 1fr); }
   .login-panel { grid-template-columns: minmax(0, 1fr); min-height: 0; }
   .login-art { min-height: clamp(140px, 32vw, 210px); border-right: 0; border-bottom: 1px solid #6f9cbb65; }
@@ -153,6 +209,7 @@
   .admin-header .admin-actions { gap: 8px; }
   .admin-header .admin-button { padding-inline: 8px; }
   .admin-site-link { font-size: 14px; }
-  .phase-form .admin-actions { width: 100%; }
-  .phase-form select { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .phase-button[data-holding]::before { animation: none; }
 }

@@ -5,7 +5,7 @@ export const sections = {
 }
 
 export const linkLabels = {
-  stream: 'Радиопоток', facecast: 'Ссылка из src iframe Facecast',
+  stream: 'Радиопоток', facecast: 'Ссылка на эфир Facecast',
   telemost: 'Яндекс Телемост', advent: 'Адвент-календарь'
 }
 

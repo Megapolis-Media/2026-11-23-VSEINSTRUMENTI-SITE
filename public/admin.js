@@ -1,7 +1,6 @@
 import { defaults, linkLabels } from './settings.js'
 
 const get = id => document.getElementById(id)
-const phaseForm = get('phase-form')
 const linksForm = get('links-form')
 const chatForm = get('chat-form')
 const logout = get('logout')
@@ -25,7 +24,7 @@ async function api(path, method = 'GET', data) {
     method,
     ...(data && { body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } })
   })
-  if (response.status === 401) window.location.replace('/admin')
+  if (response.status === 401) window.location.reload()
   const result = await response.json()
   if (!response.ok) throw new Error(result.error || 'Повторите попытку.')
   return result
@@ -38,16 +37,131 @@ function linkField(key, label) {
   field.autocomplete = 'off'
   field.spellcheck = false
   field.maxLength = 2048
-  if (['advent', 'telemost'].includes(key)) field.placeholder = defaults.links[key]
+  if (['facecast', 'advent', 'telemost'].includes(key)) field.placeholder = defaults.links[key]
   const wrapper = node('label', label)
   wrapper.append(field)
   return wrapper
 }
 
-function applyPhase(settings) {
-  const select = phaseForm.elements.phase
-  select.value = settings.phase === 'after' ? 'after' : 'main'
-  get('phase-status').textContent = 'Сейчас на сайте · ' + select.selectedOptions[0].text
+function setupTabs() {
+  const tabs = [...document.querySelectorAll('.admin-tabs [role="tab"]')]
+  const panelId = tab => tab.getAttribute('aria-controls')
+  const currentTab = () => tabs.find(tab => '#' + panelId(tab) === window.location.hash) ?? tabs[0]
+
+  function show(tab) {
+    for (const item of tabs) {
+      const selected = item === tab
+      item.setAttribute('aria-selected', String(selected))
+      item.tabIndex = selected ? 0 : -1
+      get(panelId(item)).hidden = !selected
+    }
+  }
+
+  function select(tab) {
+    const hash = '#' + panelId(tab)
+    if (window.location.hash !== hash) history.replaceState(null, '', hash)
+    show(tab)
+  }
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => select(tab))
+    tab.addEventListener('keydown', event => {
+      const last = tabs.length - 1
+      const next = {
+        ArrowLeft: index === 0 ? last : index - 1,
+        ArrowRight: index === last ? 0 : index + 1,
+        Home: 0,
+        End: last
+      }[event.key]
+      if (typeof next !== 'number') return
+      event.preventDefault()
+      select(tabs[next])
+      tabs[next].focus()
+    })
+  })
+  window.addEventListener('hashchange', () => show(currentTab()))
+  show(currentTab())
+}
+
+function setupPhase(initialPhase) {
+  const panel = get('phase')
+  const actions = get('phase-actions')
+  const buttons = [...actions.querySelectorAll('button')]
+  const status = get('phase-notice')
+  const holdDuration = 1200
+  let currentPhase
+  let hold
+  let saving = false
+  actions.style.setProperty('--phase-hold-duration', holdDuration + 'ms')
+
+  function show(phase) {
+    currentPhase = phase === 'after' ? 'after' : 'main'
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.phase === currentPhase))
+    const active = buttons.find(button => button.dataset.phase === currentPhase)
+    get('phase-status').textContent = 'Сейчас на сайте · ' + active.textContent
+  }
+
+  function cancel() {
+    if (!hold) return
+    clearTimeout(hold.timer)
+    delete hold.button.dataset.holding
+    hold = undefined
+  }
+
+  function start(button, input) {
+    if (hold || saving || button.dataset.phase === currentPhase) return
+    notice(status)
+    button.dataset.holding = ''
+    const timer = setTimeout(async () => {
+      cancel()
+      if (panel.hidden) return
+      saving = true
+      buttons.forEach(item => item.setAttribute('aria-disabled', 'true'))
+      try {
+        const settings = await api('settings', 'PUT', { phase: button.dataset.phase })
+        show(settings.phase)
+        notice(status, 'Режим применён.')
+      } catch (error) {
+        notice(status, error.message, true)
+      } finally {
+        saving = false
+        buttons.forEach(item => item.removeAttribute('aria-disabled'))
+      }
+    }, holdDuration)
+    hold = { button, input, timer }
+  }
+
+  function cancelInput(input) {
+    if (hold?.input === input) cancel()
+  }
+
+  for (const button of buttons) {
+    button.addEventListener('pointerdown', event => {
+      if (event.isPrimary && event.button === 0) start(button, event.pointerId)
+    })
+    button.addEventListener('pointerleave', event => cancelInput(event.pointerId))
+    button.addEventListener('lostpointercapture', event => cancelInput(event.pointerId))
+    button.addEventListener('pointermove', event => {
+      if (hold?.input !== event.pointerId) return
+      const { left, right, top, bottom } = button.getBoundingClientRect()
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) cancel()
+    })
+    button.addEventListener('contextmenu', event => event.preventDefault())
+    button.addEventListener('keydown', event => {
+      if (event.key !== ' ' && event.key !== 'Enter') return
+      event.preventDefault()
+      if (!event.repeat) start(button, event.key)
+    })
+    button.addEventListener('blur', () => { if (hold?.button === button) cancel() })
+  }
+  for (const type of ['pointerup', 'pointercancel']) {
+    window.addEventListener(type, event => cancelInput(event.pointerId))
+  }
+  window.addEventListener('keyup', event => cancelInput(event.key))
+  window.addEventListener('keydown', event => { if (event.key === 'Escape') cancel() })
+  window.addEventListener('blur', cancel)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel() })
+  show(initialPhase)
 }
 
 function applyLinks(settings) {
@@ -154,14 +268,13 @@ logout.addEventListener('click', async () => {
   logout.disabled = true
   try {
     await api('logout', 'POST')
-    window.location.replace('/admin')
+    window.location.reload()
   } catch (error) {
     notice(get('admin-status'), error.message, true)
     logout.disabled = false
   }
 })
 
-settingsForm(phaseForm, () => ({ phase: phaseForm.elements.phase.value }), applyPhase, 'Режим применён.')
 settingsForm(linksForm, () => ({
   links: Object.fromEntries([...new FormData(linksForm)].filter(([key, value]) => value.trim() !== currentSettings.links[key]))
 }), settings => {
@@ -177,7 +290,8 @@ try {
   const data = await api('state')
   currentSettings = data.settings
   get('admin-links').append(...Object.entries(linkLabels).map(([key, label]) => linkField(key, label)))
-  applyPhase(currentSettings)
+  setupTabs()
+  setupPhase(currentSettings.phase)
   applyLinks(currentSettings)
   applyChatSettings(currentSettings)
   renderChat(data)

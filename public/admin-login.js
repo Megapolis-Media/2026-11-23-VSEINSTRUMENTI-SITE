@@ -31,7 +31,7 @@ form.addEventListener('submit', async event => {
       return
     }
     signedIn = true
-    window.location.replace('/admin')
+    window.location.reload()
   } catch {
     errorMessage.textContent = 'Нет связи с сервером. Повторите попытку.'
   } finally {

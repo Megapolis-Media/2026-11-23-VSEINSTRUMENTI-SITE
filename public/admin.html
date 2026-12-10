@@ -26,24 +26,22 @@
     </div>
     <p class="admin-notice" id="admin-status" role="status">Загружаем настройки…</p>
     <div id="admin-content" hidden>
-      <section class="admin-panel" aria-labelledby="phase-title">
-        <form id="phase-form" class="phase-form">
-          <div>
-            <h2 id="phase-title">Режим сайта</h2>
-            <p class="admin-muted" id="phase-status" role="status"></p>
-          </div>
-          <div class="admin-actions">
-            <select name="phase" aria-label="Режим сайта">
-              <option value="main">Промо</option>
-              <option value="after">После эфира</option>
-            </select>
-            <button class="button" type="submit">Применить режим</button>
-          </div>
-          <p class="admin-notice" role="status"></p>
-        </form>
+      <div class="admin-tabs" role="tablist" aria-label="Разделы админки">
+        <button type="button" role="tab" id="tab-phase" aria-controls="phase" aria-selected="true">Режим сайта</button>
+        <button type="button" role="tab" id="tab-links" aria-controls="links" aria-selected="false" tabindex="-1">Ссылки</button>
+        <button type="button" role="tab" id="tab-chat" aria-controls="chat" aria-selected="false" tabindex="-1">Модерация чата</button>
+        <button type="button" role="tab" id="tab-music" aria-controls="music" aria-selected="false" tabindex="-1">Музыкальные заявки</button>
+      </div>
+      <section class="admin-panel" id="phase" role="tabpanel" aria-labelledby="tab-phase" tabindex="0">
+        <p id="phase-status" class="admin-current-phase" role="status"></p>
+        <p id="phase-help" class="admin-muted">Удерживайте кнопку нужного режима до подтверждения.</p>
+        <div class="phase-actions" id="phase-actions">
+          <button type="button" class="admin-button phase-button" data-phase="main" aria-pressed="false" aria-describedby="phase-help">Промо</button>
+          <button type="button" class="admin-button phase-button" data-phase="after" aria-pressed="false" aria-describedby="phase-help">После эфира</button>
+        </div>
+        <p class="admin-notice" id="phase-notice" role="status"></p>
       </section>
-      <section class="admin-panel" aria-labelledby="links-title">
-        <h2 id="links-title">Ссылки</h2>
+      <section class="admin-panel" id="links" role="tabpanel" aria-labelledby="tab-links" hidden>
         <form id="links-form" class="admin-form">
           <div class="admin-fields" id="admin-links"></div>
           <div class="admin-actions">
@@ -52,8 +50,7 @@
           </div>
         </form>
       </section>
-      <section class="admin-panel" aria-labelledby="chat-title">
-        <h2 id="chat-title">Модерация чата</h2>
+      <section class="admin-panel" id="chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
         <form id="chat-form" class="admin-form">
           <div class="admin-actions admin-checks">
             <label><input name="chatOpen" type="checkbox"> Принимать сообщения</label>
@@ -71,15 +68,14 @@
         <p class="admin-notice" id="chat-status" role="status"></p>
         <ul class="admin-chat" id="admin-chat"></ul>
       </section>
-      <section class="admin-panel" aria-labelledby="music-title">
+      <section class="admin-panel" id="music" role="tabpanel" aria-labelledby="tab-music" tabindex="0" hidden>
         <div class="admin-section-heading">
-          <h2 id="music-title">Музыкальные заявки</h2>
+          <p class="admin-muted" id="sheets-status"></p>
           <button class="admin-button" id="refresh-music" type="button">Обновить</button>
         </div>
-        <p class="admin-muted" id="sheets-status"></p>
         <p class="admin-notice" id="music-status" role="status"></p>
         <div class="admin-table">
-          <table aria-labelledby="music-title">
+          <table aria-labelledby="tab-music">
             <thead>
               <tr><th scope="col">Время (МСК)</th><th scope="col">Исполнитель и песня</th><th scope="col" id="sync-column" hidden>Google Таблица</th></tr>
             </thead>
