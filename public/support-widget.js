@@ -1,4 +1,4 @@
-import './assets/vendor/megapolis-support/v1.4.0.js'
+import './assets/vendor/megapolis-support/v1.4.0.js?rev=abort-compat'
 
 const footerLayout = new CSSStyleSheet()
 footerLayout.replaceSync(`

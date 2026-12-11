@@ -10614,19 +10614,23 @@ class hm {
     if (this.disposed) throw new Tu("Client has been disposed", 0);
     const Q = new AbortController();
     this.controllers.add(Q);
-    const Y = B ? AbortSignal.any([Q.signal, B]) : Q.signal;
+    // Forward cancellation without AbortSignal.any, which older browsers lack.
+    const abortFromCaller = () => Q.abort(B.reason);
     try {
+      if (B?.aborted) abortFromCaller();
+      else B?.addEventListener("abort", abortFromCaller, { once: true });
       const ul = await this.fetch(`${this.basePath}${A}`, {
         method: _,
         credentials: "same-origin",
         cache: "no-store",
         headers: { Accept: "application/json", ...d !== void 0 ? { "Content-Type": "application/json" } : {} },
         ...d !== void 0 ? { body: JSON.stringify(d) } : {},
-        signal: Y
+        signal: Q.signal
       }), D = ul.status === 204 ? {} : await ul.json();
       if (!ul.ok) throw new Tu(D.error ?? `HTTP ${ul.status}`, ul.status, D.details, D.code);
       return D;
     } finally {
+      B?.removeEventListener("abort", abortFromCaller);
       this.controllers.delete(Q);
     }
   }
