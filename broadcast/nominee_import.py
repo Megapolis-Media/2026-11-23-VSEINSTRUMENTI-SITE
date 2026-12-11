@@ -21,7 +21,7 @@ COLUMNS = {
     "Должность": ("role", 120),
 }
 PHOTO_ID_COLUMN = "ID фото"
-OPTIONAL_COLUMN = "Должность"
+OPTIONAL_COLUMNS = {"Должность", PHOTO_ID_COLUMN}
 CELL_REF = re.compile(r"([A-Z]+)[1-9][0-9]*")
 ID_NUMBER = re.compile(r"\+?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,3})?")
 
@@ -145,7 +145,7 @@ def _read_heading(cells, strings, number):
             headings[name] = index
     if not nonempty:
         return None
-    missing = [f"«{name}»" for name in COLUMNS if name != OPTIONAL_COLUMN and name not in headings]
+    missing = [f"«{name}»" for name in COLUMNS if name not in OPTIONAL_COLUMNS and name not in headings]
     if missing:
         raise ValueError(f"Строка {number}: нет столбцов {', '.join(missing)}.")
     return headings
@@ -179,16 +179,18 @@ def _read_nominees(worksheet, strings):
             if not nonempty:
                 continue
         for label, (key, _) in COLUMNS.items():
-            if label != OPTIONAL_COLUMN and not values[key]:
+            if label not in OPTIONAL_COLUMNS and not values[key]:
                 raise ValueError(f"Строка {number}: заполните «{label}».")
-        try:
-            photo_id = normalize_photo_id(values["photoId"])
-        except ValueError as exc:
-            raise ValueError(f"Строка {number}, «{PHOTO_ID_COLUMN}»: {exc}.") from exc
-        if photo_id in ids:
-            raise ValueError(f"Строка {number}: ID фото {photo_id} уже указан в строке {ids[photo_id]}.")
-        ids[photo_id] = number
-        values["photoId"] = photo_id
+        photo_id = values.pop("photoId")
+        if photo_id:
+            try:
+                photo_id = normalize_photo_id(photo_id)
+            except ValueError as exc:
+                raise ValueError(f"Строка {number}, «{PHOTO_ID_COLUMN}»: {exc}.") from exc
+            if photo_id in ids:
+                raise ValueError(f"Строка {number}: ID фото {photo_id} уже указан в строке {ids[photo_id]}.")
+            ids[photo_id] = number
+            values["photoId"] = photo_id
         people.append({"row": number, **values})
         if len(people) > MAX_NOMINEES:
             raise ValueError(f"За один раз можно импортировать до {MAX_NOMINEES} участников.")
