@@ -237,33 +237,23 @@ function setupVideo(config, radio) {
 
 function setupSupport(enabled) {
   if (!enabled) return
-  const trigger = get('support-trigger')
-  const dialog = get('support-dialog')
-  const status = get('support-status')
-  const stylesheet = document.createElement('link')
-  stylesheet.rel = 'stylesheet'
-  stylesheet.href = '/support.css'
-  document.head.append(stylesheet)
-  let widget
-  let opening = 0
-  trigger.hidden = false
-  trigger.addEventListener('click', async () => {
-    if (dialog.open) return
-    dialog.showModal()
-    const currentOpening = ++opening
-    try {
-      if (!widget) {
-        feedback(status, 'Открываем техподдержку…')
-        const { attachSupport } = await import('./support-widget.js')
-        widget ??= attachSupport(dialog)
-      }
-      if (dialog.open && currentOpening === opening) await widget.open()
-    } catch {
-      if (dialog.open && currentOpening === opening) {
-        feedback(status, 'Не удалось открыть техподдержку. Закройте окно и попробуйте ещё раз.', true)
-      }
-    }
-  })
+  const widget = get('footer-support')
+  const footer = widget.closest('footer')
+  if (footer.hidden) return
+  const load = () => import('./support-widget.js')
+    .then(({ mountFooterSupport }) => mountFooterSupport(widget))
+    .catch(error => console.error('Не удалось загрузить виджет Megapolis Support.', error))
+
+  if (!('IntersectionObserver' in window)) {
+    void load()
+    return
+  }
+  const observer = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return
+    observer.disconnect()
+    void load()
+  }, { rootMargin: '500px' })
+  observer.observe(footer)
 }
 
 function setupMusic(config) {

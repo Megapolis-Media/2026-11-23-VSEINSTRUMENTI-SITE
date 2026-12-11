@@ -166,7 +166,7 @@
           <div class="photo-fields">
             <label for="nominee-photo">Фото участника</label>
             <input id="nominee-photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="photo-format photo-framing">
-            <div class="photo-actions"><small id="photo-format">Рекомендуем 1200 × 900 px (4:3) · JPG, PNG или WebP · до 8 МБ</small><button type="button" class="text-button" id="remove-photo" hidden>Убрать фото</button></div>
+            <div class="photo-actions"><small id="photo-format">Рекомендуем около 608 × 449 px · JPG, PNG или WebP · до 8 МБ</small><button type="button" class="text-button" id="remove-photo" hidden>Убрать фото</button></div>
             <p class="helper" id="photo-framing">Лицо ближе к центру, с запасом кадра вокруг головы.</p>
           </div>
         </div>
@@ -190,12 +190,12 @@
         <div class="photo-fields">
           <label for="nominee-workbook">Таблица Excel (.xlsx)</label>
           <input id="nominee-workbook" type="file" accept=".xlsx" aria-describedby="nominee-excel-help" required>
-          <p class="helper" id="nominee-excel-help">Заголовки первой строки — Блок, Подразделение, Имя, Фамилия, ID фото. Должность можно добавить отдельным столбцом.</p>
+          <p class="helper" id="nominee-excel-help">Столбцы «Блок», «Подразделение», «Имя», «Фамилия». Должность можно добавить отдельным столбцом.</p>
         </div>
         <div class="photo-fields">
           <label for="nominee-photo-folder">Папка «ФОТО»</label>
           <input id="nominee-photo-folder" type="file" webkitdirectory multiple aria-describedby="nominee-folder-help" required>
-          <p class="helper" id="nominee-folder-help">Например, ФОТО/Блок 1/001.jpg. Названия папок совпадают с блоками, номера фото уникальны во всей таблице.</p>
+          <p class="helper" id="nominee-folder-help">Например, ФОТО/Блок 1/Анна Волкова.jpg. Возьмите имя и фамилию из таблицы и разделите их пробелом.</p>
         </div>
         <p id="nominee-import-status" class="status-text" role="status" hidden></p>
       </div>

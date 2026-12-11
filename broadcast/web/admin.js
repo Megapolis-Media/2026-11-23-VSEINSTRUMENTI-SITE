@@ -487,13 +487,13 @@ importForm.addEventListener("submit", async event => {
   if (importBusy) return;
   const workbook = workbookInput.files[0];
   const images = [...photoFolder.files].filter(file =>
-    /^[^/]+\/[^/]+\/[0-9]+\.(?:jpe?g|png|webp)$/i.test(file.webkitRelativePath));
+    /^[^/]+\/[^/]+\/[^/]+\.(?:jpe?g|png|webp)$/i.test(file.webkitRelativePath));
   if (!workbook || !/\.xlsx$/i.test(workbook.name) || workbook.size > 5 * 1024 * 1024) {
     showImportStatus("Выберите Excel-файл .xlsx размером до 5 МБ.", true);
     return;
   }
   if (!images.length) {
-    showImportStatus("Выберите папку «ФОТО» с вложенными папками блоков и пронумерованными фото.", true);
+    showImportStatus("Выберите папку «ФОТО» с вложенными папками блоков.", true);
     return;
   }
   const describe = ({ webkitRelativePath, size }) => ({ path: webkitRelativePath, size });
