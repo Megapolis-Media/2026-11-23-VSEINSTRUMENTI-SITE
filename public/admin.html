@@ -31,6 +31,7 @@
         <button type="button" role="tab" id="tab-links" aria-controls="links" aria-selected="false" tabindex="-1">Ссылки</button>
         <button type="button" role="tab" id="tab-chat" aria-controls="chat" aria-selected="false" tabindex="-1">Модерация чата</button>
         <button type="button" role="tab" id="tab-music" aria-controls="music" aria-selected="false" tabindex="-1">Музыкальные заявки</button>
+        <button type="button" role="tab" id="tab-metrika" aria-controls="metrika" aria-selected="false" tabindex="-1">Яндекс.Метрика</button>
       </div>
       <section class="admin-panel" id="phase" role="tabpanel" aria-labelledby="tab-phase" tabindex="0">
         <p id="phase-status" class="admin-current-phase" role="status"></p>
@@ -82,6 +83,30 @@
             <tbody id="admin-music"></tbody>
           </table>
         </div>
+      </section>
+      <section class="admin-panel" id="metrika" role="tabpanel" aria-labelledby="tab-metrika" hidden>
+        <form id="metrika-form" class="admin-form">
+          <div class="admin-fields">
+            <label>Номер счётчика
+              <input name="counterId" inputmode="numeric" pattern="[1-9][0-9]{0,14}" maxlength="15" autocomplete="off">
+            </label>
+            <label>Сниппет Яндекса (.txt)
+              <input name="snippet" type="file" accept=".txt,text/plain" aria-describedby="metrika-import-status">
+            </label>
+          </div>
+          <div class="admin-actions admin-checks">
+            <label><input name="enabled" type="checkbox"> Включить счётчик</label>
+            <label><input name="webvisor" type="checkbox"> Включить Вебвизор</label>
+          </div>
+          <p class="admin-notice" id="metrika-import-status" role="status"></p>
+          <div class="admin-actions">
+            <button class="button" type="submit">Сохранить</button>
+            <a class="admin-button admin-check-link" href="/metrika-check.html" target="_blank" rel="noopener">Проверить подключение</a>
+            <a class="admin-site-link" id="metrika-dashboard" target="_blank" rel="noopener" hidden>Открыть кабинет ↗</a>
+          </div>
+          <p class="admin-muted">Проверка использует сохранённые настройки и открывается в новой вкладке.</p>
+          <p class="admin-notice" data-save-status role="status"></p>
+        </form>
       </section>
     </div>
   </main>

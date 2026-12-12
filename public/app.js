@@ -1,6 +1,7 @@
 import { playHeroIntro } from './hero-intro.js'
 import { connectQuiz } from './quiz.js'
 import { setupSectionEffects } from './section-effects.js'
+import { setupMetrika } from './metrika.js'
 import { defaults } from './settings.js'
 
 const get = id => document.getElementById(id)
@@ -457,6 +458,7 @@ function setupArchive(config, radio) {
 setupPhoneCopy()
 const config = await loadConfig()
 applySettings(config)
+setupMetrika(config.metrika)
 setupSupport(config.supportEnabled)
 void playHeroIntro()
 const radio = setupRadio(config)
