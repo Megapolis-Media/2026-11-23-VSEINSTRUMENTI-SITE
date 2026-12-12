@@ -14,6 +14,7 @@ export const defaults = {
   chatOpen: true,
   moderate: false,
   demoRadio: true,
+  metrika: { enabled: false, id: '', webvisor: false },
   sections: Object.fromEntries(Object.keys(sections).map(key => [key, key !== 'archive'])),
   links: {
     facecast: 'https://facecast.net/w/nuag69',

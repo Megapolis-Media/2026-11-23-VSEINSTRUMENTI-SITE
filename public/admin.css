@@ -26,6 +26,8 @@
 }
 .admin-button:hover:not(:disabled) { background: #254e6e; }
 .admin-button:disabled { opacity: .6; }
+.admin-check-link { display: inline-flex; align-items: center; }
+.admin-page input[type="file"] { width: 100%; }
 .admin-button-danger { border-color: #9e5363; background: #482734; color: #ffd5d9; }
 .admin-button-danger:hover:not(:disabled) { background: #612e3e; }
 .admin-page input:not([type="checkbox"]) {
@@ -50,7 +52,7 @@
 #admin-status:not(:empty) { margin-bottom: 14px; }
 .admin-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 16px;
 }

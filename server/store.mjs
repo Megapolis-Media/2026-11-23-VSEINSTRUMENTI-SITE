@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { defaults, linkLabels } from '../public/settings.js'
+import { validMetrikaId } from '../public/metrika-snippet.js'
 
 export function openStore(path) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
@@ -32,6 +33,7 @@ export function readSettings(db) {
   links.advent ||= defaults.links.advent
   return {
     ...defaults, ...stored,
+    metrika: { ...defaults.metrika, ...stored.metrika },
     sections: { ...defaults.sections, ...stored.sections },
     links
   }
@@ -61,6 +63,14 @@ export function saveSettings(db, input) {
   if (input.phase === 'main' || input.phase === 'after') stored.phase = input.phase
   for (const key of ['chatOpen', 'moderate']) {
     if (typeof input[key] === 'boolean') stored[key] = input[key]
+  }
+  if (Object.hasOwn(input, 'metrika')) {
+    const { id, enabled, webvisor } = input.metrika ?? {}
+    if (typeof enabled !== 'boolean' || typeof webvisor !== 'boolean' ||
+        (!validMetrikaId(id) && (enabled || id !== ''))) {
+      throw Object.assign(new Error('Укажите номер счётчика цифрами перед включением Метрики.'), { status: 400 })
+    }
+    stored.metrika = { id, enabled, webvisor }
   }
   if (input.links && typeof input.links === 'object') {
     for (const key of Object.keys(linkLabels)) {

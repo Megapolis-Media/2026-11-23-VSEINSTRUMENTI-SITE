@@ -1,8 +1,10 @@
 import { linkLabels } from './settings.js'
+import { parseMetrikaSnippet } from './metrika-snippet.js'
 
 const get = id => document.getElementById(id)
 const linksForm = get('links-form')
 const chatForm = get('chat-form')
+const metrikaForm = get('metrika-form')
 const logout = get('logout')
 const time = new Intl.DateTimeFormat('ru', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short' })
 let currentSettings
@@ -173,11 +175,46 @@ function applyChatSettings(settings) {
   chatForm.elements.moderate.checked = settings.moderate
 }
 
+function applyMetrikaSettings({ metrika }) {
+  const { counterId, enabled, webvisor } = metrikaForm.elements
+  counterId.value = metrika.id
+  counterId.required = metrika.enabled
+  enabled.checked = metrika.enabled
+  webvisor.checked = metrika.webvisor
+  const dashboard = get('metrika-dashboard')
+  if (metrika.id) dashboard.href = 'https://metrika.yandex.ru/dashboard?id=' + metrika.id
+  else dashboard.removeAttribute('href')
+  dashboard.hidden = !metrika.id
+  notice(get('metrika-import-status'))
+}
+
+metrikaForm.elements.snippet.addEventListener('change', async event => {
+  const input = event.currentTarget
+  const file = input.files[0]
+  if (!file) return
+  const status = get('metrika-import-status')
+  try {
+    if (!/\.txt$/i.test(file.name)) throw new Error('Выберите текстовый файл с расширением .txt.')
+    if (file.size > 64 * 1024) throw new Error('Размер TXT-файла должен быть не больше 64 КБ.')
+    const text = await file.text()
+    if (input.files[0] !== file || input.disabled) return
+    const { id, webvisor } = parseMetrikaSnippet(text)
+    metrikaForm.elements.counterId.value = id
+    if (webvisor !== undefined) metrikaForm.elements.webvisor.checked = webvisor
+    const option = webvisor === undefined ? 'Вебвизор в файле не указан.' : webvisor ? 'Вебвизор включён.' : 'Вебвизор выключен.'
+    notice(status, `Найден счётчик №${id}. ${option} Нажмите «Сохранить», чтобы применить настройки.`)
+  } catch (error) {
+    if (input.files[0] === file) notice(status, error.message, true)
+  } finally {
+    if (input.files[0] === file) input.value = ''
+  }
+})
+
 function settingsForm(form, read, display, success) {
   form.addEventListener('submit', async event => {
     event.preventDefault()
     const controls = [...form.elements]
-    const status = form.querySelector('.admin-notice')
+    const status = form.querySelector('[data-save-status]') ?? form.querySelector('.admin-notice')
     const changes = read()
     notice(status)
     controls.forEach(control => { control.disabled = true })
@@ -285,6 +322,16 @@ settingsForm(chatForm, () => ({
   chatOpen: chatForm.elements.chatOpen.checked,
   moderate: chatForm.elements.moderate.checked
 }), applyChatSettings, 'Настройки чата сохранены.')
+metrikaForm.elements.enabled.addEventListener('change', event => {
+  metrikaForm.elements.counterId.required = event.currentTarget.checked
+})
+settingsForm(metrikaForm, () => ({
+  metrika: {
+    id: metrikaForm.elements.counterId.value.trim(),
+    enabled: metrikaForm.elements.enabled.checked,
+    webvisor: metrikaForm.elements.webvisor.checked
+  }
+}), applyMetrikaSettings, 'Настройки Яндекс.Метрики сохранены.')
 
 try {
   const data = await api('state')
@@ -294,6 +341,7 @@ try {
   setupPhase(currentSettings.phase)
   applyLinks(currentSettings)
   applyChatSettings(currentSettings)
+  applyMetrikaSettings(currentSettings)
   renderChat(data)
   renderMusic(data)
   notice(get('admin-status'))
