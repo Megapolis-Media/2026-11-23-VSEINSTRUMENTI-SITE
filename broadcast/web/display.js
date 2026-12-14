@@ -629,9 +629,13 @@ function captionDisplay() {
   let comparing;
   let controller;
   let update;
+  let fade;
   return state => {
-    const next = state.caption.variant === allCaptionVariants;
+    const { caption } = state;
+    const next = caption.variant === allCaptionVariants;
     if (next !== comparing) {
+      fade?.cancel();
+      fade = undefined;
       controller?.abort();
       controller = new AbortController();
       stage.replaceChildren();
@@ -650,6 +654,22 @@ function captionDisplay() {
         update = captions(stage, controller.signal);
       }
     }
+    if (caption.visible && !caption.text && !caption.partial && !motion.matches && !document.hidden
+        && stage.querySelector(".caption:not([hidden])")) {
+      if (!fade) {
+        const animation = stage.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, fill: "forwards" });
+        fade = animation;
+        animation.onfinish = () => {
+          if (fade !== animation) return;
+          fade = undefined;
+          update(state);
+          animation.cancel();
+        };
+      }
+      return;
+    }
+    fade?.cancel();
+    fade = undefined;
     update(state);
   };
 }

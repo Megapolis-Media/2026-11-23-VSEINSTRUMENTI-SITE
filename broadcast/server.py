@@ -12,6 +12,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import uuid
 from contextlib import ExitStack
@@ -49,6 +50,7 @@ DISPLAY_ASSETS = {"display.css", "display.js", "favicon.svg"}
 ASSETS = DISPLAY_ASSETS | {"admin.css", "admin.js", "studio.webp"}
 DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence", "variant", "source", "stream")
 CAPTION_VARIANTS = (1, 2, 3, 4, 5, 6, 7)
+CAPTION_PAUSE_SECONDS = 10
 CAPTION_TEST_PHRASES = (
     "Добрый вечер, коллеги! Сегодня вспоминаем самые яркие моменты года и знакомимся с героями нашего эфира.",
     "В студии ВИ FM уже готовы истории команд, которые весь год помогали друг другу и радовали клиентов.",
@@ -280,6 +282,9 @@ class Studio:
         self.round = 0
         self.caption = dict(status="idle", visible=True, text="", partial="", sequence=0, variant=variant,
                             error="", device="", level=0, source="audio", stream=0)
+        self.caption_word_count = 0
+        self.caption_deadline = 0.0
+        self.caption_timer = None
         self.worker = None
         self.worker_source = None
         self.restart_device = None
@@ -522,8 +527,49 @@ class Studio:
             self.preferred_device = device
 
     def clear_transcript(self, **fields):
+        self.cancel_caption_timer()
+        self.caption_word_count = 0
         self.caption.update(text="", partial="", error="", level=0, sequence=0,
                             stream=self.caption["stream"] + 1, **fields)
+
+    def cancel_caption_timer(self):
+        if self.caption_timer is not None:
+            self.caption_timer.cancel()
+            self.caption_timer = None
+
+    def schedule_caption_expiry(self, delay):
+        self.caption_timer = threading.Timer(delay, self.expire_caption)
+        self.caption_timer.daemon = True
+        self.caption_timer.start()
+
+    def expire_caption(self):
+        with self.condition:
+            if self.caption_timer is not threading.current_thread():
+                return
+            remaining = self.caption_deadline - time.monotonic()
+            if remaining > 0:
+                self.schedule_caption_expiry(remaining)
+            else:
+                self.caption_timer = None
+                self.caption.update(text="", partial="")
+                self.changed()
+
+    def update_transcript(self, value, *, final=False):
+        count = len(value.split())
+        # A retracted draft or a final confirmation of the same words does not extend the pause.
+        if count > self.caption_word_count:
+            self.caption_deadline = time.monotonic() + CAPTION_PAUSE_SECONDS
+            if self.caption_timer is None:
+                self.schedule_caption_expiry(CAPTION_PAUSE_SECONDS)
+        self.caption_word_count = 0 if final else max(self.caption_word_count, count)
+        if self.caption_timer is None:
+            return
+        if final:
+            if count:
+                self.caption.update(text=value, sequence=self.caption["sequence"] + 1)
+            self.caption["partial"] = ""
+        else:
+            self.caption["partial"] = value
 
     def select_caption_model(self, path):
         if self.worker_source == "audio":
@@ -596,12 +642,10 @@ class Studio:
 
         def emit(event, value):
             with self.condition:
-                if stream != self.caption["stream"]:
+                if self.closed or stream != self.caption["stream"]:
                     return
                 if event == "final":
-                    if value:
-                        self.caption.update(text=value, sequence=self.caption["sequence"] + 1)
-                    self.caption["partial"] = ""
+                    self.update_transcript(value, final=True)
                 elif stop.is_set():
                     return
                 elif event == "model":
@@ -609,7 +653,7 @@ class Studio:
                 elif event == "listening":
                     self.caption["status"] = "listening"
                 elif event == "partial" and self.caption["partial"] != value:
-                    self.caption["partial"] = value
+                    self.update_transcript(value)
                 elif event == "level" and self.caption["level"] != value:
                     self.caption["level"] = value
                 else:
@@ -692,6 +736,7 @@ class Studio:
     def close(self):
         with self.condition:
             self.closed = True
+            self.cancel_caption_timer()
             self.stop_capture()
             worker = self.worker
             self.condition.notify_all()
