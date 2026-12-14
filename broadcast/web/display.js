@@ -1,6 +1,7 @@
 const stage = document.querySelector("#stage");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
-const captionVariantNames = ["Появление", "Въезд", "Подсветка слова", "По фразам", "Смена вверх"];
+const captionVariantNames = ["Появление", "Въезд", "Подсветка слова", "По фразам", "Смена вверх", "Две строки"];
+const allCaptionVariants = captionVariantNames.length + 1;
 
 function captionVariant(value) {
   return Number.isInteger(value) && value >= 1 && value <= captionVariantNames.length ? value : 2;
@@ -10,8 +11,9 @@ function fromTemplate(id) {
   return document.querySelector(id).content.firstElementChild.cloneNode(true);
 }
 
-function captions(container = stage) {
+function captions(container = stage, signal) {
   const panel = fromTemplate("#caption-template");
+  const brand = panel.querySelector(".caption__brand");
   const line = panel.querySelector(".caption__line");
   const track = panel.querySelector(".caption__track");
   container.append(panel);
@@ -25,6 +27,10 @@ function captions(container = stage) {
   let shift;
   let pageShift;
   let leavingTrack;
+  let upperTrack;
+  let upperStart;
+  let upperShift;
+  let stream;
   let sequence;
   let lastText;
   let lastPartial;
@@ -36,6 +42,7 @@ function captions(container = stage) {
     stopPageShift();
     sequence = lastText = lastPartial = undefined;
     confirmed = shown = lineStart = words.length = 0;
+    clearUpperTrack();
     track.replaceChildren();
     panel.hidden = true;
   }
@@ -67,9 +74,64 @@ function captions(container = stage) {
 
   function stopPageShift() {
     pageShift?.cancel();
+    upperShift?.cancel();
     pageShift = undefined;
+    upperShift = undefined;
     leavingTrack?.remove();
     leavingTrack = undefined;
+  }
+
+  function clearUpperTrack() {
+    upperTrack?.remove();
+    upperTrack = upperStart = undefined;
+    line.removeAttribute("data-two-lines");
+  }
+
+  function moveSecondLine(word, start, animate) {
+    stopPageShift();
+    const previous = upperTrack && animate && animationsEnabled() ? upperTrack.cloneNode(true) : null;
+    if (!upperTrack) {
+      upperTrack = document.createElement("p");
+      upperTrack.className = "caption__track caption__track--upper";
+      line.prepend(upperTrack);
+      line.setAttribute("data-two-lines", "");
+    }
+    upperTrack.replaceChildren(...track.children);
+    upperStart = lineStart;
+    track.replaceChildren(word);
+    lineStart = start;
+    if (!previous) return;
+
+    previous.setAttribute("aria-hidden", "true");
+    line.prepend(previous);
+    leavingTrack = previous;
+    const options = { duration: 300, easing: "cubic-bezier(.27, .40, .23, 1)" };
+    const rise = [{ transform: "translateY(100%)" }, { transform: "translateY(0)" }];
+    previous.animate([{ transform: "translateY(0)", opacity: 1 }, { transform: "translateY(-100%)", opacity: 0 }], options);
+    upperShift = upperTrack.animate(rise, options);
+    const animation = track.animate(rise, options);
+    pageShift = animation;
+    animation.onfinish = () => {
+      if (pageShift === animation) stopPageShift();
+    };
+  }
+
+  function rebuildTwoLines() {
+    lineStart = Math.min(shown, upperStart ?? lineStart);
+    clearUpperTrack();
+    track.replaceChildren();
+    if (lineStart === shown && shown) restoreStaticLine();
+    else {
+      for (let index = lineStart; index < shown; index += 1) {
+        const word = makeWord(words[index]);
+        track.append(word);
+        if (track.childElementCount > 1 && !lineFits()) {
+          word.remove();
+          moveSecondLine(word, index, false);
+        }
+      }
+    }
+    keepRecentWords();
   }
 
   function lineFits() {
@@ -119,12 +181,13 @@ function captions(container = stage) {
 
   function keepRecentWords() {
     // Keep a short confirmed tail in case a provisional phrase retracts.
-    const discard = Math.min(lineStart, Math.max(confirmed - 96, 0));
+    const discard = Math.min(upperStart ?? lineStart, Math.max(confirmed - 96, 0));
     if (!discard) return;
     words.splice(0, discard);
     confirmed -= discard;
     shown -= discard;
     lineStart -= discard;
+    if (upperStart !== undefined) upperStart -= discard;
   }
 
   function trimOffscreen() {
@@ -168,10 +231,13 @@ function captions(container = stage) {
     panel.hidden = false;
     if (variant !== 2) {
       if (variant === 3) settleWords();
-      const node = makeWord(words[shown], variant !== 5);
+      const node = makeWord(words[shown], variant === 1 || variant === 3);
       track.append(node);
       if (!lineFits()) {
-        if (variant === 5) {
+        if (variant === 6 && track.childElementCount > 1) {
+          node.remove();
+          moveSecondLine(node, shown, true);
+        } else if (variant === 5) {
           node.remove();
           replacePage(() => track.replaceChildren(node));
         } else {
@@ -194,6 +260,12 @@ function captions(container = stage) {
   }
 
   function retractWords(length) {
+    if (variant === 6) {
+      stopPageShift();
+      shown = length;
+      rebuildTwoLines();
+      return;
+    }
     if (variant >= 3) {
       stopPageShift();
       const pageLost = length <= lineStart;
@@ -274,7 +346,9 @@ function captions(container = stage) {
 
   function fitVisibleLine() {
     if (panel.hidden) return;
-    if (variant >= 3) {
+    if (variant === 6) {
+      rebuildTwoLines();
+    } else if (variant >= 3) {
       fitStaticLine();
     } else {
       if (variant === 2) fillLeft();
@@ -284,6 +358,12 @@ function captions(container = stage) {
 
   function update(state) {
     const { visible, text, partial } = state;
+    const label = state.source === "test" ? "ТЕСТ" : "ВИ FM";
+    if (brand.textContent !== label) brand.textContent = label;
+    if (stream !== state.stream) {
+      stream = state.stream;
+      reset();
+    }
     const nextVariant = captionVariant(state.variant);
     const changedVariant = variant !== nextVariant;
     if (changedVariant) {
@@ -292,6 +372,7 @@ function captions(container = stage) {
       stopShift();
       stopPageShift();
       settleWords();
+      if (variant === 6) clearUpperTrack();
       variant = nextVariant;
       panel.dataset.variant = variant;
       fitVisibleLine();
@@ -335,14 +416,15 @@ function captions(container = stage) {
     else if (!panel.hidden) trimOffscreen();
     revealPending();
   }
-  motion.addEventListener("change", settleAnimation);
-  document.addEventListener("visibilitychange", settleAnimation);
+  motion.addEventListener("change", settleAnimation, { signal });
+  document.addEventListener("visibilitychange", settleAnimation, { signal });
   addEventListener("resize", () => {
     if (panel.hidden) return;
     stopShift();
     stopPageShift();
     fitVisibleLine();
-  });
+  }, { signal });
+  signal?.addEventListener("abort", reset, { once: true });
 
   return state => update(state.caption);
 }
@@ -477,7 +559,7 @@ function playCaptionDemo(update, controls) {
   let timer;
   let delay;
   let playing = true;
-  const caption = { visible: true, text: "", partial: "", sequence: 0 };
+  const caption = { visible: true, text: "", partial: "", sequence: 0, source: "test" };
 
   function advance() {
     const words = phrases[phraseIndex];
@@ -518,40 +600,71 @@ function playCaptionDemo(update, controls) {
   advance();
 }
 
-function compareCaptions() {
-  document.title = "ВИ FM — Все варианты бегущей строки";
-  document.body.classList.add("caption-demo-page");
-  stage.classList.add("stage--caption-demo");
-  const panel = fromTemplate("#caption-demo-template");
-  const list = panel.querySelector(".caption-demo__list");
-  stage.append(panel);
+function captionComparison(list, signal) {
   const renderers = captionVariantNames.map((name, index) => {
     const variant = index + 1;
     const row = fromTemplate("#caption-demo-row-template");
     row.querySelector("h2").textContent = `${variant} · ${name}`;
     list.append(row);
-    const update = captions(row.querySelector(".caption-demo__slot"));
+    const update = captions(row.querySelector(".caption-demo__slot"), signal);
     row.querySelector(".caption").dataset.variant = variant;
-    row.querySelector(".caption__brand").textContent = "ТЕСТ";
     return caption => update({ caption: { ...caption, variant } });
   });
-  playCaptionDemo(caption => {
+  return caption => {
     for (const render of renderers) render(caption);
-  }, { toggle: panel.querySelector("#caption-demo-pause"), restart: panel.querySelector("#caption-demo-restart") });
+  };
 }
 
-const views = { captions, nominees, digits };
+function compareCaptions() {
+  document.title = "ВИ FM — Все варианты бегущей строки";
+  document.body.classList.add("caption-demo-page");
+  stage.classList.add("stage--caption-demo");
+  const panel = fromTemplate("#caption-demo-template");
+  stage.append(panel);
+  const update = captionComparison(panel.querySelector(".caption-demo__list"));
+  playCaptionDemo(update, { toggle: panel.querySelector("#caption-demo-pause"), restart: panel.querySelector("#caption-demo-restart") });
+}
+
+function captionDisplay() {
+  let comparing;
+  let controller;
+  let update;
+  return state => {
+    const next = state.caption.variant === allCaptionVariants;
+    if (next !== comparing) {
+      controller?.abort();
+      controller = new AbortController();
+      stage.replaceChildren();
+      comparing = next;
+      if (comparing) {
+        const list = document.createElement("section");
+        list.className = "caption-live-all";
+        list.setAttribute("aria-label", "Все варианты бегущей строки");
+        stage.append(list);
+        const render = captionComparison(list, controller.signal);
+        update = ({ caption }) => {
+          list.hidden = !caption.visible || (!caption.text && !caption.partial);
+          render(caption);
+        };
+      } else {
+        update = captions(stage, controller.signal);
+      }
+    }
+    update(state);
+  };
+}
+
+const views = { captions: captionDisplay, nominees, digits };
 const name = location.pathname.split("/").filter(Boolean).at(-1);
 const options = new URLSearchParams(location.search);
 const demo = name === "captions" ? options.get("demo") : null;
 if (demo === "all") {
   compareCaptions();
 } else if (Object.hasOwn(views, name)) {
-  const update = views[name]();
+  const update = demo === "1" ? captions() : views[name]();
   if (demo === "1") {
     const variant = captionVariant(Number(options.get("variant")));
     document.title = `ВИ FM — Тест бегущей строки · Вариант ${variant}`;
-    stage.querySelector(".caption__brand").textContent = "ТЕСТ";
     playCaptionDemo(caption => update({ caption: { ...caption, variant } }));
   } else if (options.get("preview") === "1") {
     addEventListener("message", event => {

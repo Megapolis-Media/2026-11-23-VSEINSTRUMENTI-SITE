@@ -5,7 +5,7 @@ const audioInput = byId("audio-input");
 const refreshDevices = byId("refresh-devices");
 const capture = byId("capture");
 const captionVariants = [...byId("caption-variants").querySelectorAll("[data-caption-variant]")];
-const captionDemo = byId("caption-demo");
+const captionSources = [...byId("caption-sources").querySelectorAll("[data-caption-source]")];
 const nominationSelect = byId("nomination-select");
 const nomineeSelect = byId("nominee-select");
 const dialog = byId("nominee-dialog");
@@ -26,6 +26,13 @@ const captureLabels = {
   listening: "Идёт распознавание",
   stopping: "Останавливаем захват…",
   error: "Ошибка аудиовхода",
+};
+const testLabels = {
+  idle: "Тестовый поток остановлен",
+  starting: "Запускаем тестовый поток…",
+  listening: "Идёт тестовый поток",
+  stopping: "Останавливаем поток…",
+  error: "Ошибка тестового потока",
 };
 
 let state;
@@ -66,8 +73,9 @@ function publishPreview(frame) {
 
 function updatePreview() {
   if (!state) return;
-  const { visible, status, sequence, text, partial, variant } = state.caption;
-  const key = JSON.stringify([visible, status, sequence, text, partial, variant, state.nomination, state.digits, state.round]);
+  const { visible, status, sequence, text, partial, variant, source, stream } = state.caption;
+  const key = JSON.stringify([visible, status, sequence, text, partial, variant, source, stream,
+    state.nomination, state.digits, state.round]);
   if (key !== previewSignature) {
     previewSignature = key;
     for (const frame of previews) publishPreview(frame);
@@ -170,17 +178,27 @@ function turnNominationPage(offset) {
 function drawAudio() {
   const caption = state?.caption;
   const status = caption?.status ?? "idle";
+  const source = caption?.source ?? "audio";
+  const testing = source === "test";
   const active = status === "listening" || status === "starting";
   const locked = active || status === "stopping";
-  if (locked && [...audioInput.options].some(({ value }) => value === caption.device)) {
+  if (!testing && locked && [...audioInput.options].some(({ value }) => value === caption.device)) {
     audioInput.value = caption.device;
   }
-  capture.disabled = !connected || pending || status === "stopping" || (!active && (!audioInput.value || deviceBusy));
+  capture.disabled = !connected || pending || status === "stopping" || (!active && !testing && (!audioInput.value || deviceBusy));
   setText(capture, active || status === "stopping" ? "Остановить" : "Запустить");
   capture.classList.toggle("primary", !active && status !== "stopping");
   capture.classList.toggle("secondary", active || status === "stopping");
   audioInput.disabled = !connected || deviceBusy || locked || !audioInput.value;
   refreshDevices.disabled = !connected || deviceBusy || locked;
+  byId("caption-device").hidden = testing;
+  const meter = byId("audio-level");
+  meter.hidden = testing;
+  meter.value = caption?.level ?? 0;
+  for (const button of captionSources) {
+    button.disabled = !connected || pending || status === "stopping";
+    button.setAttribute("aria-pressed", String(button.dataset.captionSource === source));
+  }
   const toggle = byId("toggle-caption");
   toggle.disabled = !connected || pending;
   setText(toggle, caption?.visible === false ? "Показать строку" : "Скрыть строку");
@@ -190,19 +208,19 @@ function drawAudio() {
     button.setAttribute("aria-disabled", String(!connected || pending));
     button.setAttribute("aria-pressed", String(button.dataset.captionVariant === variant));
   }
-  const demo = `/display/captions?demo=1&variant=${variant}`;
-  if (captionDemo.getAttribute("href") !== demo) captionDemo.href = demo;
-  const key = JSON.stringify([status, caption?.partial, caption?.text, caption?.error, deviceError]);
+  const error = (testing ? "" : deviceError) || caption?.error;
+  const key = JSON.stringify([source, status, caption?.partial, caption?.text, error]);
   if (audioSignature !== key) {
     audioSignature = key;
     const label = byId("capture-status");
-    setText(label, captureLabels[status] ?? captureLabels.idle);
+    const labels = testing ? testLabels : captureLabels;
+    setText(label, labels[status] ?? labels.idle);
     label.dataset.live = status === "listening";
     label.dataset.error = status === "error";
-    setText(byId("caption-sample"), caption?.partial || caption?.text || "Распознанная речь появится здесь.");
-    message(byId("audio-error"), deviceError || caption?.error);
+    setText(byId("caption-sample"), caption?.partial || caption?.text ||
+      (testing ? "Тестовый текст появится здесь." : "Распознанная речь появится здесь."));
+    message(byId("audio-error"), error);
   }
-  byId("audio-level").value = caption?.level ?? 0;
 }
 
 function drawDigits() {
@@ -373,6 +391,12 @@ capture.addEventListener("click", () => {
   else action("caption.start", { device: audioInput.value });
 });
 byId("toggle-caption").addEventListener("click", () => action("caption.toggle"));
+for (const button of captionSources) {
+  const source = button.dataset.captionSource;
+  button.addEventListener("click", () => {
+    if (connected && state.caption.source !== source) action("caption.source", { source, device: audioInput.value });
+  });
+}
 for (const button of captionVariants) {
   const variant = Number(button.dataset.captionVariant);
   button.addEventListener("click", () => {

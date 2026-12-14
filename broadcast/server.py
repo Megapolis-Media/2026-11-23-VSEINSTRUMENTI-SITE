@@ -17,6 +17,7 @@ import uuid
 from contextlib import ExitStack
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import cycle
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -46,8 +47,13 @@ DISPLAY_PAGES = {
 PAGES = {"/": "index.html", **DISPLAY_PAGES}
 DISPLAY_ASSETS = {"display.css", "display.js", "favicon.svg"}
 ASSETS = DISPLAY_ASSETS | {"admin.css", "admin.js", "studio.webp"}
-DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence", "variant")
-CAPTION_VARIANTS = (1, 2, 3, 4, 5)
+DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence", "variant", "source", "stream")
+CAPTION_VARIANTS = (1, 2, 3, 4, 5, 6, 7)
+CAPTION_TEST_PHRASES = (
+    "Добрый вечер, коллеги! Сегодня вспоминаем самые яркие моменты года и знакомимся с героями нашего эфира.",
+    "В студии ВИ FM уже готовы истории команд, которые весь год помогали друг другу и радовали клиентов.",
+    "Через несколько минут мы объявим имена номинантов. Спасибо всем, кто присоединился к новогоднему эфиру!",
+)
 NOMINEES_PER_PAGE = 10
 
 
@@ -225,6 +231,22 @@ def atomic_write(path, data):
         temp.unlink(missing_ok=True)
 
 
+def test_caption_stream(stop, emit):
+    emit("listening", "")
+    intervals = (0.235, 0.19, 0.28, 0.22, 0.31)
+    for phrase in cycle(CAPTION_TEST_PHRASES):
+        words = phrase.split()
+        for count in range(1, len(words)):
+            if stop.is_set():
+                return
+            emit("partial", " ".join(words[:count]))
+            if stop.wait(intervals[count % len(intervals)]):
+                return
+        emit("final", phrase)
+        if stop.wait(1.85):
+            return
+
+
 class Studio:
     def __init__(self, directory):
         self.catalog_path = directory / "studio.json"
@@ -247,8 +269,10 @@ class Studio:
         self.digits = []
         self.round = 0
         self.caption = dict(status="idle", visible=True, text="", partial="", sequence=0, variant=variant,
-                            error="", device="", level=0)
+                            error="", device="", level=0, source="audio", stream=0)
         self.worker = None
+        self.worker_source = None
+        self.restart_device = None
         self.stop_event = None
         self.closed = False
 
@@ -300,7 +324,7 @@ class Studio:
     def list_devices(self, refresh=True):
         with self.device_lock:
             with self.condition:
-                if self.worker or not refresh:
+                if self.worker_source == "audio" or not refresh:
                     return self.devices
             try:
                 devices = audio.list_devices()
@@ -474,29 +498,73 @@ class Studio:
             self.show_nomination(live["block"], live["page"], after_delete=True)
         self.clean_photo(nominee["photo"])
 
-    def start_capture(self, device):
-        if self.worker:
-            raise ActionError("Захват уже запущен.", HTTPStatus.CONFLICT)
-        if not isinstance(device, str) or not any(item["id"] == device for item in self.devices):
-            raise ActionError("Выберите доступный аудиовход.")
+    def available_device(self, device):
+        return isinstance(device, str) and any(item["id"] == device for item in self.devices)
+
+    def remember_device(self, device):
         if self.preferred_device != device:
             self.persist(self.nominees, device)
             self.preferred_device = device
+
+    def clear_transcript(self, **fields):
+        self.caption.update(text="", partial="", error="", level=0, sequence=0,
+                            stream=self.caption["stream"] + 1, **fields)
+
+    def start_worker(self, device):
+        source = self.caption["source"]
         self.stop_event = threading.Event()
-        self.caption.update(status="starting", device=device, text="", partial="", error="", level=0)
-        self.worker = threading.Thread(target=self.capture, args=(device, self.stop_event), daemon=True)
+        self.clear_transcript(status="starting", device=device)
+        self.worker_source = source
+        self.worker = threading.Thread(target=self.capture,
+                                       args=(source, device, self.stop_event, self.caption["stream"]), daemon=True)
         self.worker.start()
 
+    def start_capture(self, device):
+        if self.worker:
+            raise ActionError("Поток уже запущен.", HTTPStatus.CONFLICT)
+        if self.caption["source"] == "audio":
+            if not self.available_device(device):
+                raise ActionError("Выберите доступный аудиовход.")
+            self.remember_device(device)
+        else:
+            device = ""
+        self.start_worker(device)
+
     def stop_capture(self):
+        self.restart_device = None
         if self.worker:
             self.caption.update(status="stopping", level=0)
             self.stop_event.set()
 
-    def capture(self, device, stop):
+    def select_caption_source(self, source, device):
+        if source not in ("audio", "test"):
+            raise ActionError("Выберите аудиовход или тестовый поток.")
+        if source == self.caption["source"]:
+            return
+        if self.caption["status"] == "stopping":
+            raise ActionError("Дождитесь остановки текущего потока.", HTTPStatus.CONFLICT)
+
+        restart = None
+        if self.worker:
+            if source == "test":
+                restart = ""
+            else:
+                device = device or self.preferred_device
+                if self.available_device(device):
+                    self.remember_device(device)
+                    restart = device
+        self.clear_transcript(source=source, status="idle", device="")
+        if self.worker:
+            self.stop_capture()
+            self.restart_device = restart
+
+    def capture(self, source, device, stop, stream):
         error = ""
 
         def emit(event, value):
             with self.condition:
+                if stream != self.caption["stream"]:
+                    return
                 if event == "final":
                     if value:
                         self.caption.update(text=value, sequence=self.caption["sequence"] + 1)
@@ -514,16 +582,27 @@ class Studio:
                 self.changed()
 
         try:
-            audio.recognize(device, stop, emit)
+            if source == "test":
+                test_caption_stream(stop, emit)
+            else:
+                audio.recognize(device, stop, emit)
         except (OSError, RuntimeError) as exc:
             error = str(exc)
         except Exception as exc:
             print(f"Audio capture error: {exc!r}", file=sys.stderr, flush=True)
-            error = "Не удалось выполнить распознавание. Проверьте аудиовход."
+            error = ("Не удалось запустить тестовый поток." if source == "test"
+                     else "Не удалось выполнить распознавание. Проверьте аудиовход.")
         finally:
             with self.condition:
                 self.worker = None
-                self.caption.update(status="error" if error else "idle", error=error, partial="", level=0)
+                self.worker_source = self.stop_event = None
+                restart, self.restart_device = self.restart_device, None
+                if restart is not None and not self.closed:
+                    self.start_worker(restart)
+                else:
+                    if stream != self.caption["stream"]:
+                        error = ""
+                    self.caption.update(status="error" if error else "idle", error=error, partial="", level=0)
                 self.changed()
 
     def action(self, form):
@@ -536,12 +615,14 @@ class Studio:
                 self.start_capture(form.get("device"))
             elif command == "caption.stop":
                 self.stop_capture()
+            elif command == "caption.source":
+                self.select_caption_source(form.get("source"), form.get("device"))
             elif command == "caption.toggle":
                 self.caption["visible"] = not self.caption["visible"]
             elif command == "caption.variant":
                 variant = form.get("variant")
                 if type(variant) is not int or variant not in CAPTION_VARIANTS:
-                    raise ActionError("Выберите вариант анимации от 1 до 5.")
+                    raise ActionError("Выберите одну анимацию или вариант «Все варианты».")
                 if self.caption["variant"] != variant:
                     self.persist(self.nominees, self.preferred_device, caption_variant=variant)
                     self.caption["variant"] = variant

@@ -55,10 +55,17 @@
           <a class="square" href="/display/captions" target="_blank" rel="noopener" aria-label="Открыть экран бегущей строки" title="Открыть экран бегущей строки"><svg><use href="#arrow"/></svg></a>
         </header>
         <div class="card-content caption-controls">
-          <label for="audio-input">Аудиовход</label>
-          <div class="input-row">
-            <select id="audio-input" disabled><option value="">Поиск устройств…</option></select>
-            <button type="button" class="square" id="refresh-devices" aria-label="Обновить список аудиовходов" title="Обновить список аудиовходов"><svg><use href="#refresh"/></svg></button>
+          <p class="control-label" id="caption-source-label">Источник текста</p>
+          <div class="caption-variants" id="caption-sources" role="group" aria-labelledby="caption-source-label">
+            <button type="button" class="button secondary" data-caption-source="audio" aria-pressed="true" disabled>Аудиовход</button>
+            <button type="button" class="button secondary" data-caption-source="test" aria-pressed="false" disabled>Тестовый поток</button>
+          </div>
+          <div class="caption-device" id="caption-device">
+            <label for="audio-input">Устройство ввода</label>
+            <div class="input-row">
+              <select id="audio-input" disabled><option value="">Поиск устройств…</option></select>
+              <button type="button" class="square" id="refresh-devices" aria-label="Обновить список аудиовходов" title="Обновить список аудиовходов"><svg><use href="#refresh"/></svg></button>
+            </div>
           </div>
           <div class="audio-status">
             <span class="status-text" id="capture-status" role="status">Захват остановлен</span>
@@ -71,12 +78,10 @@
             <button type="button" class="button secondary" data-caption-variant="3" aria-pressed="false" disabled>3 · Подсветка слова</button>
             <button type="button" class="button secondary" data-caption-variant="4" aria-pressed="false" disabled>4 · По фразам</button>
             <button type="button" class="button secondary" data-caption-variant="5" aria-pressed="false" disabled>5 · Смена вверх</button>
+            <button type="button" class="button secondary" data-caption-variant="6" aria-pressed="false" disabled>6 · Две строки</button>
+            <button type="button" class="button secondary" data-caption-variant="7" aria-pressed="false" disabled>Все варианты</button>
           </div>
           <p class="caption-sample" id="caption-sample">Распознанная речь появится здесь.</p>
-          <div class="caption-tools">
-            <a class="text-button" id="caption-demo" href="/display/captions?demo=1&amp;variant=2" target="_blank" rel="noopener" title="Открыть тест выбранного варианта без микрофона">Тест строки<svg aria-hidden="true"><use href="#arrow"/></svg></a>
-            <a class="text-button" id="caption-demo-all" href="/display/captions?demo=all" target="_blank" rel="noopener" title="Сравнить пять вариантов на одном тексте">Все варианты<svg aria-hidden="true"><use href="#arrow"/></svg></a>
-          </div>
           <p class="inline-error" id="audio-error" role="status" hidden></p>
         </div>
         <footer class="card-actions">
