@@ -209,7 +209,7 @@ function drawAudio() {
     button.setAttribute("aria-pressed", String(button.dataset.captionVariant === variant));
   }
   const error = (testing ? "" : deviceError) || caption?.error;
-  const key = JSON.stringify([source, status, caption?.partial, caption?.text, error]);
+  const key = JSON.stringify([source, status, error]);
   if (audioSignature !== key) {
     audioSignature = key;
     const label = byId("capture-status");
@@ -217,8 +217,6 @@ function drawAudio() {
     setText(label, labels[status] ?? labels.idle);
     label.dataset.live = status === "listening";
     label.dataset.error = status === "error";
-    setText(byId("caption-sample"), caption?.partial || caption?.text ||
-      (testing ? "Тестовый текст появится здесь." : "Распознанная речь появится здесь."));
     message(byId("audio-error"), error);
   }
 }
