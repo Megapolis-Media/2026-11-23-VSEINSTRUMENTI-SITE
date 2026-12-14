@@ -47,7 +47,7 @@ PAGES = {"/": "index.html", **DISPLAY_PAGES}
 DISPLAY_ASSETS = {"display.css", "display.js", "favicon.svg"}
 ASSETS = DISPLAY_ASSETS | {"admin.css", "admin.js", "studio.webp"}
 DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence", "variant")
-CAPTION_VARIANTS = (1, 2)
+CAPTION_VARIANTS = (1, 2, 3, 4, 5)
 NOMINEES_PER_PAGE = 10
 
 
@@ -541,7 +541,7 @@ class Studio:
             elif command == "caption.variant":
                 variant = form.get("variant")
                 if type(variant) is not int or variant not in CAPTION_VARIANTS:
-                    raise ActionError("Выберите вариант анимации 1 или 2.")
+                    raise ActionError("Выберите вариант анимации от 1 до 5.")
                 if self.caption["variant"] != variant:
                     self.persist(self.nominees, self.preferred_device, caption_variant=variant)
                     self.caption["variant"] = variant

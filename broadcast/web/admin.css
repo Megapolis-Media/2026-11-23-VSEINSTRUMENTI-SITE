@@ -95,7 +95,8 @@ meter::-moz-meter-bar { background: var(--green); }
 .caption-variants .button { padding-inline: 5px; }
 .caption-variants .button[aria-pressed="true"] { border-color: #ff7f87; background: #812738; }
 .caption-variants .button[aria-disabled="true"] { cursor: default; }
-.caption-tools { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.caption-controls .caption-sample { margin-top: 6px; }
+.caption-tools { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
 .caption-tools .text-button { flex-shrink: 0; }
 .caption-tools .text-button:hover { text-decoration: underline; color: #f1f8ff; }
 .caption-sample, .helper, .nominee-status { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

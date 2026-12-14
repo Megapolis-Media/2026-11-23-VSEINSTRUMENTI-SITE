@@ -1,15 +1,20 @@
 const stage = document.querySelector("#stage");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
+const captionVariantNames = ["Появление", "Въезд", "Подсветка слова", "По фразам", "Смена вверх"];
+
+function captionVariant(value) {
+  return Number.isInteger(value) && value >= 1 && value <= captionVariantNames.length ? value : 2;
+}
 
 function fromTemplate(id) {
   return document.querySelector(id).content.firstElementChild.cloneNode(true);
 }
 
-function captions() {
+function captions(container = stage) {
   const panel = fromTemplate("#caption-template");
   const line = panel.querySelector(".caption__line");
   const track = panel.querySelector(".caption__track");
-  stage.append(panel);
+  container.append(panel);
 
   const words = [];
   let variant = 2;
@@ -18,6 +23,8 @@ function captions() {
   let lineStart = 0;
   let timer = 0;
   let shift;
+  let pageShift;
+  let leavingTrack;
   let sequence;
   let lastText;
   let lastPartial;
@@ -26,6 +33,7 @@ function captions() {
     clearTimeout(timer);
     timer = 0;
     stopShift();
+    stopPageShift();
     sequence = lastText = lastPartial = undefined;
     confirmed = shown = lineStart = words.length = 0;
     track.replaceChildren();
@@ -55,6 +63,58 @@ function captions() {
   function stopShift() {
     shift?.cancel();
     shift = undefined;
+  }
+
+  function stopPageShift() {
+    pageShift?.cancel();
+    pageShift = undefined;
+    leavingTrack?.remove();
+    leavingTrack = undefined;
+  }
+
+  function lineFits() {
+    return track.getBoundingClientRect().width <= line.getBoundingClientRect().width + 1;
+  }
+
+  function fitStaticLine() {
+    while (track.firstElementChild?.nextElementSibling && !lineFits()) {
+      track.firstElementChild.remove();
+      lineStart += 1;
+    }
+    keepRecentWords();
+  }
+
+  function restoreStaticLine() {
+    while (lineStart > 0) {
+      const word = makeWord(words[lineStart - 1]);
+      track.prepend(word);
+      if (!lineFits()) {
+        word.remove();
+        break;
+      }
+      lineStart -= 1;
+    }
+  }
+
+  function replacePage(render) {
+    stopPageShift();
+    const previous = animationsEnabled() && track.firstElementChild ? track.cloneNode(true) : null;
+    render();
+    if (!previous) return;
+
+    previous.setAttribute("aria-hidden", "true");
+    line.prepend(previous);
+    leavingTrack = previous;
+    const vertical = variant === 5;
+    const options = { duration: vertical ? 300 : 240, easing: "cubic-bezier(.27, .40, .23, 1)" };
+    previous.animate(vertical ? [{ transform: "translateY(0)" }, { transform: "translateY(-100%)" }]
+      : [{ opacity: 1 }, { opacity: 0 }], options);
+    const animation = track.animate(vertical ? [{ transform: "translateY(100%)" }, { transform: "translateY(0)" }]
+      : [{ opacity: 0 }, { opacity: 1 }], options);
+    pageShift = animation;
+    animation.onfinish = () => {
+      if (pageShift === animation) stopPageShift();
+    };
   }
 
   function keepRecentWords() {
@@ -105,11 +165,18 @@ function captions() {
   }
 
   function revealWord() {
-    if (variant === 1) {
-      const node = makeWord(words[shown], true);
+    panel.hidden = false;
+    if (variant !== 2) {
+      if (variant === 3) settleWords();
+      const node = makeWord(words[shown], variant !== 5);
       track.append(node);
-      if (track.getBoundingClientRect().left < line.getBoundingClientRect().left - 1) {
-        track.replaceChildren(node);
+      if (!lineFits()) {
+        if (variant === 5) {
+          node.remove();
+          replacePage(() => track.replaceChildren(node));
+        } else {
+          track.replaceChildren(node);
+        }
         lineStart = shown;
       }
       shown += 1;
@@ -127,6 +194,21 @@ function captions() {
   }
 
   function retractWords(length) {
+    if (variant >= 3) {
+      stopPageShift();
+      const pageLost = length <= lineStart;
+      shown = length;
+      lineStart = Math.min(shown, lineStart);
+      while (track.childElementCount > shown - lineStart) track.lastElementChild.remove();
+      if (pageLost && shown) {
+        restoreStaticLine();
+      } else if (variant === 4 && !pageLost) {
+        const end = nextPhraseEnd(lineStart);
+        if (end > shown) revealPhrase(end, lineStart);
+      }
+      return;
+    }
+
     const anchor = track.children[length - lineStart - 1];
     const left = anchor?.getBoundingClientRect().left;
     const pageLost = length <= lineStart;
@@ -138,8 +220,48 @@ function captions() {
     slideFrom(variant === 2 && anchor ? left - anchor.getBoundingClientRect().left : 0);
   }
 
+  function nextPhraseEnd(start = shown) {
+    const confirmedEnd = start < confirmed ? confirmed : words.length;
+    const limit = Math.min(start + 5, confirmedEnd);
+    for (let end = start + 3; end <= limit; end += 1) {
+      if (/[,.!?…:;]$/.test(words[end - 1])) return end;
+    }
+    return limit - start === 5 || (start < confirmed && limit === confirmed) ? limit : start;
+  }
+
+  function revealPhrase(end, start = shown) {
+    panel.hidden = false;
+    replacePage(() => {
+      lineStart = start;
+      track.replaceChildren(...words.slice(start, end).map(word => makeWord(word)));
+      while (track.childElementCount > 1 && !lineFits()) {
+        track.lastElementChild.remove();
+        end -= 1;
+      }
+      shown = end;
+    });
+    keepRecentWords();
+  }
+
+  function scheduleReveal(delay) {
+    timer = setTimeout(() => {
+      timer = 0;
+      revealPending();
+    }, delay);
+  }
+
   function revealPending() {
     if (timer || shown === words.length) return;
+    if (variant === 4) {
+      for (let end = nextPhraseEnd(); end > shown; end = nextPhraseEnd()) {
+        revealPhrase(end);
+        if (animationsEnabled()) {
+          scheduleReveal(540);
+          break;
+        }
+      }
+      return;
+    }
     if (!animationsEnabled()) {
       while (shown < words.length) revealWord();
       return;
@@ -147,26 +269,32 @@ function captions() {
 
     revealWord();
     const pending = words.length - shown;
-    if (pending) {
-      timer = setTimeout(() => {
-        timer = 0;
-        revealPending();
-      }, Math.max(35, 74 - pending * 2));
+    if (pending) scheduleReveal(Math.max(35, 74 - pending * 2));
+  }
+
+  function fitVisibleLine() {
+    if (panel.hidden) return;
+    if (variant >= 3) {
+      fitStaticLine();
+    } else {
+      if (variant === 2) fillLeft();
+      trimOffscreen();
     }
   }
 
   function update(state) {
     const { visible, text, partial } = state;
-    const nextVariant = state.variant === 1 ? 1 : 2;
-    if (variant !== nextVariant) {
+    const nextVariant = captionVariant(state.variant);
+    const changedVariant = variant !== nextVariant;
+    if (changedVariant) {
+      clearTimeout(timer);
+      timer = 0;
       stopShift();
+      stopPageShift();
       settleWords();
       variant = nextVariant;
       panel.dataset.variant = variant;
-      if (!panel.hidden) {
-        if (variant === 2) fillLeft();
-        trimOffscreen();
-      }
+      fitVisibleLine();
     }
     if (!visible || (!text && !partial)) {
       reset();
@@ -175,7 +303,10 @@ function captions() {
     if (state.sequence < sequence || (state.sequence === sequence && text !== lastText)) {
       reset();
     }
-    if (state.sequence === sequence && partial === lastPartial) return;
+    if (state.sequence === sequence && partial === lastPartial) {
+      if (changedVariant) revealPending();
+      return;
+    }
 
     const final = state.sequence === sequence ? [] : (text.match(/\S+/g) ?? []);
     const next = final.concat(partial.match(/\S+/g) ?? []);
@@ -190,7 +321,7 @@ function captions() {
     sequence = state.sequence;
     lastText = text;
     lastPartial = partial;
-    panel.hidden = words.length === 0;
+    panel.hidden = words.length === 0 || (variant === 4 && shown === 0);
     revealPending();
   }
 
@@ -198,8 +329,10 @@ function captions() {
     clearTimeout(timer);
     timer = 0;
     stopShift();
+    stopPageShift();
     settleWords();
-    if (!panel.hidden) trimOffscreen();
+    if (variant >= 3) fitVisibleLine();
+    else if (!panel.hidden) trimOffscreen();
     revealPending();
   }
   motion.addEventListener("change", settleAnimation);
@@ -207,8 +340,8 @@ function captions() {
   addEventListener("resize", () => {
     if (panel.hidden) return;
     stopShift();
-    if (variant === 2) fillLeft();
-    trimOffscreen();
+    stopPageShift();
+    fitVisibleLine();
   });
 
   return state => update(state.caption);
@@ -332,7 +465,7 @@ function digits() {
   };
 }
 
-function playCaptionDemo(update, variant) {
+function playCaptionDemo(update, controls) {
   const phrases = [
     "Добрый вечер, коллеги! Сегодня вспоминаем самые яркие моменты года и знакомимся с героями нашего эфира.",
     "В студии ВИ FM уже готовы истории команд, которые весь год помогали друг другу и радовали клиентов.",
@@ -341,13 +474,16 @@ function playCaptionDemo(update, variant) {
   const wordIntervals = [235, 190, 280, 220, 310];
   let phraseIndex = 0;
   let wordCount = 0;
-  const caption = { visible: true, text: "", partial: "", sequence: 0, variant };
+  let timer;
+  let delay;
+  let playing = true;
+  const caption = { visible: true, text: "", partial: "", sequence: 0 };
 
   function advance() {
     const words = phrases[phraseIndex];
     wordCount += 1;
     const pause = wordCount === words.length;
-    const delay = pause ? 1850 : wordIntervals[wordCount % wordIntervals.length];
+    delay = pause ? 1850 : wordIntervals[wordCount % wordIntervals.length];
     if (!pause) {
       caption.partial = words.slice(0, wordCount).join(" ");
     } else {
@@ -357,22 +493,66 @@ function playCaptionDemo(update, variant) {
       phraseIndex = (phraseIndex + 1) % phrases.length;
       wordCount = 0;
     }
-    update({ caption });
-    setTimeout(advance, delay);
+    update(caption);
+    timer = setTimeout(advance, delay);
   }
 
-  document.title = `ВИ FM — Тест бегущей строки · Вариант ${variant}`;
-  stage.querySelector(".caption__brand").textContent = "ТЕСТ";
+  if (controls) {
+    const { toggle, restart } = controls;
+    toggle.addEventListener("click", () => {
+      playing = !playing;
+      toggle.textContent = playing ? "Пауза" : "Продолжить";
+      if (playing) timer = setTimeout(advance, delay);
+      else clearTimeout(timer);
+    });
+    restart.addEventListener("click", () => {
+      clearTimeout(timer);
+      update({ ...caption, visible: false });
+      Object.assign(caption, { text: "", partial: "", sequence: 0 });
+      phraseIndex = wordCount = 0;
+      playing = true;
+      toggle.textContent = "Пауза";
+      advance();
+    });
+  }
   advance();
+}
+
+function compareCaptions() {
+  document.title = "ВИ FM — Все варианты бегущей строки";
+  document.body.classList.add("caption-demo-page");
+  stage.classList.add("stage--caption-demo");
+  const panel = fromTemplate("#caption-demo-template");
+  const list = panel.querySelector(".caption-demo__list");
+  stage.append(panel);
+  const renderers = captionVariantNames.map((name, index) => {
+    const variant = index + 1;
+    const row = fromTemplate("#caption-demo-row-template");
+    row.querySelector("h2").textContent = `${variant} · ${name}`;
+    list.append(row);
+    const update = captions(row.querySelector(".caption-demo__slot"));
+    row.querySelector(".caption").dataset.variant = variant;
+    row.querySelector(".caption__brand").textContent = "ТЕСТ";
+    return caption => update({ caption: { ...caption, variant } });
+  });
+  playCaptionDemo(caption => {
+    for (const render of renderers) render(caption);
+  }, { toggle: panel.querySelector("#caption-demo-pause"), restart: panel.querySelector("#caption-demo-restart") });
 }
 
 const views = { captions, nominees, digits };
 const name = location.pathname.split("/").filter(Boolean).at(-1);
-if (Object.hasOwn(views, name)) {
+const options = new URLSearchParams(location.search);
+const demo = name === "captions" ? options.get("demo") : null;
+if (demo === "all") {
+  compareCaptions();
+} else if (Object.hasOwn(views, name)) {
   const update = views[name]();
-  const options = new URLSearchParams(location.search);
-  if (name === "captions" && options.get("demo") === "1") {
-    playCaptionDemo(update, options.get("variant") === "1" ? 1 : 2);
+  if (demo === "1") {
+    const variant = captionVariant(Number(options.get("variant")));
+    document.title = `ВИ FM — Тест бегущей строки · Вариант ${variant}`;
+    stage.querySelector(".caption__brand").textContent = "ТЕСТ";
+    playCaptionDemo(caption => update({ caption: { ...caption, variant } }));
   } else if (options.get("preview") === "1") {
     addEventListener("message", event => {
       if (event.source === parent && event.origin === location.origin && event.data?.type === "vifm-preview") {
