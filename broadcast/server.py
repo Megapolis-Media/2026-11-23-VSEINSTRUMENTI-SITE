@@ -258,6 +258,16 @@ class Studio:
             catalog = {}
         self.set_catalog([normalize_nominee(nominee) for nominee in catalog.get("nominees", [])])
         self.preferred_device = catalog.get("device", "")
+        saved_model = catalog.get("captionModel", "")
+        self.caption_model = saved_model if isinstance(saved_model, str) else ""
+        self.model_in_use = "light"
+        self.model_warning = ""
+        if self.caption_model:
+            try:
+                audio.model_directory(self.caption_model)
+                self.model_in_use = "full"
+            except RuntimeError:
+                self.model_warning = audio.FULL_MODEL_FALLBACK
         variant = catalog.get("captionVariant")
         if type(variant) is not int or variant not in CAPTION_VARIANTS:
             variant = 2
@@ -276,10 +286,13 @@ class Studio:
         self.stop_event = None
         self.closed = False
 
-    def persist(self, nominees, device, *, caption_variant=None):
+    def persist(self, nominees, device, *, caption_variant=None, caption_model=None):
         if caption_variant is None:
             caption_variant = self.caption["variant"]
-        data = json.dumps({"nominees": nominees, "device": device, "captionVariant": caption_variant},
+        if caption_model is None:
+            caption_model = self.caption_model
+        data = json.dumps({"nominees": nominees, "device": device, "captionVariant": caption_variant,
+                           "captionModel": caption_model},
                           ensure_ascii=False, indent=2).encode("utf-8")
         try:
             atomic_write(self.catalog_path, data)
@@ -312,7 +325,9 @@ class Studio:
             else:
                 state.update(nominees=self.nominees, nomineesPerPage=NOMINEES_PER_PAGE,
                              nominationBlocks={block: len(pages) for block, pages in self.nomination_pages.items()},
-                             preferredDevice=self.preferred_device)
+                             preferredDevice=self.preferred_device,
+                             captionModel=dict(path=self.caption_model, active=self.model_in_use,
+                                               warning=self.model_warning))
             return copy.deepcopy(state)
 
     def is_active_photo(self, path):
@@ -510,13 +525,31 @@ class Studio:
         self.caption.update(text="", partial="", error="", level=0, sequence=0,
                             stream=self.caption["stream"] + 1, **fields)
 
+    def select_caption_model(self, path):
+        if self.worker_source == "audio":
+            raise ActionError("Остановите распознавание, чтобы сменить модель.", HTTPStatus.CONFLICT)
+        path = field(path, "Путь к папке модели", 1024)
+        if path.startswith('"') and path.endswith('"'):
+            path = path[1:-1].strip()
+        if path:
+            try:
+                path = str(audio.model_directory(path))
+            except RuntimeError as exc:
+                raise ActionError(str(exc)) from exc
+        if path != self.caption_model:
+            self.persist(self.nominees, self.preferred_device, caption_model=path)
+            self.caption_model = path
+        self.model_in_use = "full" if path else "light"
+        self.model_warning = ""
+
     def start_worker(self, device):
         source = self.caption["source"]
         self.stop_event = threading.Event()
         self.clear_transcript(status="starting", device=device)
         self.worker_source = source
         self.worker = threading.Thread(target=self.capture,
-                                       args=(source, device, self.stop_event, self.caption["stream"]), daemon=True)
+                                       args=(source, device, self.stop_event, self.caption["stream"], self.caption_model),
+                                       daemon=True)
         self.worker.start()
 
     def start_capture(self, device):
@@ -558,7 +591,7 @@ class Studio:
             self.stop_capture()
             self.restart_device = restart
 
-    def capture(self, source, device, stop, stream):
+    def capture(self, source, device, stop, stream, full_model):
         error = ""
 
         def emit(event, value):
@@ -571,6 +604,8 @@ class Studio:
                     self.caption["partial"] = ""
                 elif stop.is_set():
                     return
+                elif event == "model":
+                    self.model_in_use, self.model_warning = value
                 elif event == "listening":
                     self.caption["status"] = "listening"
                 elif event == "partial" and self.caption["partial"] != value:
@@ -584,6 +619,8 @@ class Studio:
         try:
             if source == "test":
                 test_caption_stream(stop, emit)
+            elif full_model:
+                audio.recognize(device, stop, emit, full_model)
             else:
                 audio.recognize(device, stop, emit)
         except (OSError, RuntimeError) as exc:
@@ -617,6 +654,8 @@ class Studio:
                 self.stop_capture()
             elif command == "caption.source":
                 self.select_caption_source(form.get("source"), form.get("device"))
+            elif command == "caption.model":
+                self.select_caption_model(form.get("path"))
             elif command == "caption.toggle":
                 self.caption["visible"] = not self.caption["visible"]
             elif command == "caption.variant":

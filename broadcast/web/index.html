@@ -71,6 +71,23 @@
             <span class="status-text" id="capture-status" role="status">Захват остановлен</span>
             <meter min="0" max="1" value="0" id="audio-level" aria-label="Уровень входного сигнала"></meter>
           </div>
+          <div class="caption-model">
+            <p class="status-text" id="caption-model-status" role="status">Модель · Встроенная лёгкая</p>
+            <p class="inline-error" id="caption-model-warning" role="status" hidden></p>
+            <details id="caption-model-settings">
+              <summary>Подключить полную модель</summary>
+              <form id="caption-model-form">
+                <label for="caption-model-path">Путь к распакованной папке модели</label>
+                <input type="text" id="caption-model-path" autocomplete="off" spellcheck="false" maxlength="1024" placeholder="D:\Vosk\vosk-model-ru-0.42" required>
+                <div class="caption-model-actions">
+                  <button type="submit" class="button secondary" id="caption-model-connect" disabled>Подключить</button>
+                  <button type="button" class="button secondary" id="caption-model-light" disabled>Использовать лёгкую</button>
+                </div>
+                <p class="helper" id="caption-model-locked" hidden>Остановите распознавание, чтобы сменить модель.</p>
+                <p class="inline-error" id="caption-model-error" role="status" hidden></p>
+              </form>
+            </details>
+          </div>
           <p class="control-label" id="caption-variant-label">Анимация строки</p>
           <div class="caption-variants" id="caption-variants" role="group" aria-labelledby="caption-variant-label">
             <button type="button" class="button secondary" data-caption-variant="1" aria-pressed="false" disabled>1 · Появление</button>

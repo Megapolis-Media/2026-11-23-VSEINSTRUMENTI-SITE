@@ -6,6 +6,8 @@ const refreshDevices = byId("refresh-devices");
 const capture = byId("capture");
 const captionVariants = [...byId("caption-variants").querySelectorAll("[data-caption-variant]")];
 const captionSources = [...byId("caption-sources").querySelectorAll("[data-caption-source]")];
+const captionModelPath = byId("caption-model-path");
+const captionModelError = byId("caption-model-error");
 const nominationSelect = byId("nomination-select");
 const nomineeSelect = byId("nominee-select");
 const dialog = byId("nominee-dialog");
@@ -52,6 +54,7 @@ let nominations = new Map();
 let plannedPage = 1;
 let previewSignature = "";
 let audioSignature = "";
+let lastModelPath;
 let digitsSignature = "";
 let lastDeviceChoice = "";
 
@@ -221,6 +224,24 @@ function drawAudio() {
   }
 }
 
+function drawCaptionModel() {
+  const { path = "", active, warning } = state?.captionModel ?? {};
+  if (lastModelPath !== path) {
+    lastModelPath = path;
+    captionModelPath.value = path;
+    message(captionModelError);
+  }
+  setText(byId("caption-model-status"), active === "full" ? "Модель · Полная" : "Модель · Встроенная лёгкая");
+  message(byId("caption-model-warning"), warning);
+  const status = state?.caption.status;
+  const locked = status === "stopping" || (state?.caption.source === "audio" &&
+    (status === "starting" || status === "listening"));
+  byId("caption-model-locked").hidden = !locked;
+  captionModelPath.disabled = !connected || pending || locked;
+  byId("caption-model-connect").disabled = captionModelPath.disabled;
+  byId("caption-model-light").disabled = captionModelPath.disabled || !path;
+}
+
 function drawDigits() {
   const digits = state?.digits ?? [];
   const key = JSON.stringify(digits);
@@ -239,6 +260,7 @@ function drawDigits() {
 
 function render() {
   drawAudio();
+  drawCaptionModel();
   drawNominees();
   drawDigits();
 }
@@ -389,6 +411,17 @@ capture.addEventListener("click", () => {
   else action("caption.start", { device: audioInput.value });
 });
 byId("toggle-caption").addEventListener("click", () => action("caption.toggle"));
+byId("caption-model-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const path = captionModelPath.value.trim();
+  if (!path) {
+    message(captionModelError, "Укажите путь к распакованной папке модели.");
+    return;
+  }
+  const result = await action("caption.model", { path }, captionModelError);
+  if (result) captionModelPath.value = result.state.captionModel.path;
+});
+byId("caption-model-light").addEventListener("click", () => action("caption.model", { path: "" }, captionModelError));
 for (const button of captionSources) {
   const source = button.dataset.captionSource;
   button.addEventListener("click", () => {

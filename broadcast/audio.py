@@ -16,6 +16,7 @@ from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
 MODEL_DIRNAME = "vosk-model-small-ru-0.22"
+FULL_MODEL_FALLBACK = "Полная модель недоступна. Используется встроенная лёгкая модель."
 SAMPLE_RATE = 16000
 FRAME_BYTES = 1600
 NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -150,22 +151,56 @@ def _model_location(path):
         raise RuntimeError("Vosk не поддерживает символы в пути к модели. Запустите приложение из его папки.") from exc
 
 
-@contextmanager
-def _recognizer():
-    library_path, model_path = _find_vosk()
-    lib = _load_vosk(library_path)
-    model = lib.vosk_model_new(_model_location(model_path))
+def model_directory(value):
+    path = Path(value)
+    if not path.is_absolute():
+        raise RuntimeError("Укажите полный путь к распакованной папке модели Vosk.")
+    try:
+        path = path.resolve(strict=True)
+        features = (path / "conf/mfcc.conf").is_file() or (path / "conf/fbank.conf").is_file()
+        graph = (path / "graph/HCLG.fst").is_file() or (
+            (path / "graph/HCLr.fst").is_file() and (path / "graph/Gr.fst").is_file())
+        if not ((path / "am/final.mdl").is_file() and (path / "conf/model.conf").is_file() and features and graph):
+            raise RuntimeError("В папке не найдены файлы модели Vosk. Выберите папку с am, conf и graph.")
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("Папка модели недоступна. Проверьте путь и распакуйте архив.") from exc
+    return path
+
+
+def _open_recognizer(lib, path):
+    model = lib.vosk_model_new(_model_location(path))
     if not model:
         raise RuntimeError("Не удалось открыть русскую модель Vosk.")
-    recognition = None
     try:
         recognition = lib.vosk_recognizer_new(model, SAMPLE_RATE)
         if not recognition:
             raise RuntimeError("Не удалось инициализировать распознавание Vosk.")
+    except BaseException:
+        lib.vosk_model_free(model)
+        raise
+    return model, recognition
+
+
+@contextmanager
+def _recognizer(full_model=None, emit=None):
+    library_path, bundled_model = _find_vosk()
+    lib = _load_vosk(library_path)
+    active = "light"
+    warning = ""
+    if full_model:
+        try:
+            model, recognition = _open_recognizer(lib, model_directory(full_model))
+            active = "full"
+        except (OSError, RuntimeError):
+            warning = FULL_MODEL_FALLBACK
+    if active == "light":
+        model, recognition = _open_recognizer(lib, bundled_model)
+    try:
+        if emit:
+            emit("model", (active, warning))
         yield lib, recognition
     finally:
-        if recognition:
-            lib.vosk_recognizer_free(recognition)
+        lib.vosk_recognizer_free(recognition)
         lib.vosk_model_free(model)
 
 
@@ -237,7 +272,7 @@ def _result(value, field):
     return json.loads(value or b"{}").get(field, "")
 
 
-def recognize(device_id, stop, emit):
+def recognize(device_id, stop, emit, full_model=None):
     """Emit listening, changed partial text, final phrases, and peak levels in [0, 1]."""
     _windows_only()
     if stop.is_set():
@@ -247,7 +282,7 @@ def recognize(device_id, stop, emit):
     if stop.is_set():
         return
 
-    with _recognizer() as (lib, recognition):
+    with _recognizer(full_model, emit) as (lib, recognition):
         if stop.is_set():
             return
         with closing(_pcm_frames(device_id, stop)) as frames:
