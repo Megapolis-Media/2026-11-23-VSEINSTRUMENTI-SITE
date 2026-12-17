@@ -18,6 +18,14 @@ function captions(container = stage, signal) {
   const track = panel.querySelector(".caption__track");
   container.append(panel);
 
+  if (!CSS.supports("max-width", "100cqw")) {
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      if (contentRect.width > 0) line.style.setProperty("--caption-line-width", `${contentRect.width}px`);
+    });
+    observer.observe(line);
+    signal?.addEventListener("abort", () => observer.disconnect(), { once: true });
+  }
+
   const words = [];
   let variant = 2;
   let confirmed = 0;
