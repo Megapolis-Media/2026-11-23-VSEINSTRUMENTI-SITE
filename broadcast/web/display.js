@@ -461,11 +461,14 @@ function nominees() {
   let signature;
   let active;
   let leaving;
+  let copyObserver;
 
   function hideActive() {
     leaving?.remove();
     leaving = undefined;
     if (!active) return;
+    copyObserver?.disconnect();
+    copyObserver = undefined;
     const outgoing = active;
     active = undefined;
     if (motion.matches) {
@@ -494,7 +497,7 @@ function nominees() {
     active.querySelector(".nomination__title").textContent = nomination.category;
 
     const count = nomination.nominees.length;
-    const columns = count <= 3 ? count : Math.ceil(count / 2);
+    const columns = count <= 5 ? count : Math.ceil(count / 2);
     const portraitColumns = Math.min(count, count <= 4 ? 2 : 3);
     const cards = active.querySelector(".nomination__cards");
     cards.style.setProperty("--landscape-columns", columns);
@@ -502,8 +505,18 @@ function nominees() {
     cards.style.setProperty("--portrait-columns", portraitColumns);
     cards.style.setProperty("--portrait-rows", Math.ceil(count / portraitColumns));
     cards.toggleAttribute("data-sparse", count <= 3);
+    cards.toggleAttribute("data-single-row", columns === count);
     cards.append(...nomination.nominees.map(renderNominee));
     stage.append(active);
+
+    const copies = [...cards.querySelectorAll(".nominee__copy")];
+    function fitCopyHeight() {
+      const height = Math.max(0, ...copies.map(copy => copy.getBoundingClientRect().height));
+      cards.style.setProperty("--nominee-copy-height", `${Math.ceil(height)}px`);
+    }
+    fitCopyHeight();
+    copyObserver = new ResizeObserver(fitCopyHeight);
+    for (const copy of copies) copyObserver.observe(copy);
   };
 }
 

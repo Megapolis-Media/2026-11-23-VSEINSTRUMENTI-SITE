@@ -256,7 +256,7 @@ body.caption-demo-page { overflow: auto; background: radial-gradient(ellipse at 
 
 .nominee {
   display: grid;
-  grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-rows: minmax(0, 1fr) var(--nominee-copy-height, auto);
   flex: 0 0 auto;
   container-type: size;
   width: min(45vw, var(--card-width));
@@ -300,6 +300,7 @@ body.caption-demo-page { overflow: auto; background: radial-gradient(ellipse at 
 
 .nominee__copy {
   display: flex;
+  align-self: start;
   flex-direction: column;
   gap: .24em;
   padding-inline: .2em;
@@ -343,6 +344,14 @@ body.caption-demo-page { overflow: auto; background: radial-gradient(ellipse at 
 @keyframes nominee-in {
   from { opacity: 0; transform: translateY(1.15vh); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+@media (orientation: landscape) {
+  .nomination__cards[data-single-row] .nominee {
+    height: auto;
+    max-height: min(74vh, var(--card-height));
+    aspect-ratio: 4 / 5;
+  }
 }
 
 @media (orientation: portrait) {
