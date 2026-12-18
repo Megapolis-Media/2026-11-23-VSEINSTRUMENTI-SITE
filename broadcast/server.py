@@ -41,12 +41,13 @@ TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
     ".svg": "image/svg+xml",
+    ".wav": "audio/wav",
 }
 DISPLAY_PAGES = {
     f"/display/{name}": "display.html" for name in ("captions", "nominees", "digits")
 }
 PAGES = {"/": "index.html", **DISPLAY_PAGES}
-DISPLAY_ASSETS = {"display.css", "display.js", "favicon.svg"}
+DISPLAY_ASSETS = {"display.css", "display.js", "favicon.svg", "digit-reveal.wav", "digit-clear.wav"}
 ASSETS = DISPLAY_ASSETS | {"admin.css", "admin.js", "studio.webp"}
 DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence", "variant", "source", "stream")
 CAPTION_VARIANTS = (1, 2, 3, 4, 5, 6, 7)

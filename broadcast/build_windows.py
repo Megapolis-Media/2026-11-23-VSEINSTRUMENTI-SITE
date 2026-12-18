@@ -22,7 +22,7 @@ PYTHON_EXTENSIONS = ("_ctypes.pyd", "_elementtree.pyd", "_socket.pyd", "libffi-8
 STDLIB_EXCLUDES = {"__pycache__", "ensurepip", "idlelib", "site-packages", "test",
                    "tests", "tkinter", "turtledemo", "venv"}
 WEB_EXTENSIONS = {".avif", ".css", ".gif", ".html", ".ico", ".jpeg", ".jpg",
-                  ".js", ".json", ".mjs", ".png", ".svg", ".txt", ".webp", ".woff", ".woff2"}
+                  ".js", ".json", ".mjs", ".png", ".svg", ".txt", ".wav", ".webp", ".woff", ".woff2"}
 
 
 def write_stdlib(destination, library_dir):

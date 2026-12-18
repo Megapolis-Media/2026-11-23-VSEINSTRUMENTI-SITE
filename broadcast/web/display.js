@@ -507,7 +507,38 @@ function nominees() {
   };
 }
 
-function digits() {
+function digitSounds() {
+  if (!window.AudioContext) return;
+  const context = new AudioContext();
+  const files = { reveal: "/digit-reveal.wav", clear: "/digit-clear.wav" };
+  const sounds = {};
+  const playing = {};
+
+  for (const [cue, url] of Object.entries(files)) {
+    fetch(url).then(response => response.arrayBuffer())
+      .then(data => context.decodeAudioData(data))
+      .then(buffer => { sounds[cue] = buffer; })
+      .catch(() => { /* The display also works with sound unavailable. */ });
+  }
+  addEventListener("click", () => {
+    if (context.state === "suspended") context.resume().catch(() => {});
+  });
+
+  return cue => {
+    if (context.state !== "running" || !sounds[cue]) return;
+    playing[cue]?.stop();
+    const source = context.createBufferSource();
+    source.buffer = sounds[cue];
+    source.connect(context.destination);
+    source.onended = () => {
+      if (playing[cue] === source) delete playing[cue];
+    };
+    playing[cue] = source;
+    source.start();
+  };
+}
+
+function digits(playCue) {
   const balls = fromTemplate("#digits-template");
   const slots = [...balls.children];
   stage.append(balls);
@@ -516,6 +547,7 @@ function digits() {
   let wanted = [];
   let count = 0;
   let pending = 0;
+  let silentUntil = 0;
 
   function reset() {
     clearTimeout(pending);
@@ -523,6 +555,7 @@ function digits() {
     count = 0;
     for (const slot of slots) slot.replaceChildren();
     balls.hidden = true;
+    silentUntil = 0;
   }
 
   function revealNext() {
@@ -537,6 +570,7 @@ function digits() {
     slots[count].append(ball);
     count += 1;
     balls.hidden = false;
+    if (count > silentUntil) playCue?.("reveal");
 
     pending = setTimeout(() => {
       pending = 0;
@@ -544,12 +578,17 @@ function digits() {
     }, motion.matches ? 210 : 550);
   }
 
-  return state => {
+  return (state, baseline = false) => {
     const next = state.digits.slice(0, slots.length);
-    if (state.round !== round || wanted.slice(0, count).some((digit, index) => digit !== next[index])) {
+    const roundChanged = state.round !== round;
+    const replaced = wanted.slice(0, count).some((digit, index) => digit !== next[index]);
+    const syncing = baseline || round === undefined || state.round < round || (!roundChanged && replaced);
+    if (roundChanged || replaced) {
+      if (!syncing && roundChanged && wanted.length) playCue?.("clear");
       reset();
-      round = state.round;
     }
+    if (syncing) silentUntil = next.length;
+    round = state.round;
     wanted = next;
     revealNext();
   };
@@ -682,10 +721,11 @@ function captionDisplay() {
   };
 }
 
-const views = { captions: captionDisplay, nominees, digits };
 const name = location.pathname.split("/").filter(Boolean).at(-1);
 const options = new URLSearchParams(location.search);
 const demo = name === "captions" ? options.get("demo") : null;
+const preview = options.get("preview") === "1";
+const views = { captions: captionDisplay, nominees, digits: () => digits(preview ? undefined : digitSounds()) };
 if (demo === "all") {
   compareCaptions();
 } else if (Object.hasOwn(views, name)) {
@@ -694,7 +734,7 @@ if (demo === "all") {
     const variant = captionVariant(Number(options.get("variant")));
     document.title = `ВИ FM — Тест бегущей строки · Вариант ${variant}`;
     playCaptionDemo(caption => update({ caption: { ...caption, variant } }));
-  } else if (options.get("preview") === "1") {
+  } else if (preview) {
     addEventListener("message", event => {
       if (event.source === parent && event.origin === location.origin && event.data?.type === "vifm-preview") {
         update(event.data.state);
@@ -702,6 +742,11 @@ if (demo === "all") {
     });
   } else {
     const events = new EventSource("/api/events");
-    events.addEventListener("message", event => update(JSON.parse(event.data)));
+    let baseline = true;
+    events.addEventListener("open", () => { baseline = true; });
+    events.addEventListener("message", event => {
+      update(JSON.parse(event.data), baseline);
+      baseline = false;
+    });
   }
 }
