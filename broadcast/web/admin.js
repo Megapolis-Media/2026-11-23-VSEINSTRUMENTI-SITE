@@ -512,10 +512,14 @@ form.addEventListener("submit", async (event) => {
 });
 
 function drawImportForm() {
+  const hasWorkbook = workbookInput.files.length > 0;
+  const hasPhotos = photoFolder.files.length > 0;
   workbookInput.disabled = importBusy;
   photoFolder.disabled = importBusy;
   byId("close-nominee-import").disabled = importBusy;
-  byId("run-nominee-import").disabled = importBusy || !workbookInput.files.length || !photoFolder.files.length;
+  byId("import-nominee-workbook").disabled = importBusy || !hasWorkbook;
+  byId("import-nominee-photos").disabled = importBusy || !hasPhotos;
+  byId("run-nominee-import").disabled = importBusy || !hasWorkbook || !hasPhotos;
 }
 
 function showImportStatus(text, error = false) {
@@ -540,39 +544,53 @@ importForm.addEventListener("change", () => {
 importForm.addEventListener("submit", async event => {
   event.preventDefault();
   if (importBusy) return;
-  const workbook = workbookInput.files[0];
-  const images = [...photoFolder.files].filter(file =>
+  const mode = event.submitter?.value ?? "both";
+  const useWorkbook = mode !== "photos";
+  const usePhotos = mode !== "workbook";
+  const workbook = useWorkbook ? workbookInput.files[0] : null;
+  const folderFiles = usePhotos ? [...photoFolder.files] : [];
+  const images = folderFiles.filter(file =>
     /^[^/]+\/[^/]+\/[^/]+\.(?:jpe?g|png|webp)$/i.test(file.webkitRelativePath));
-  if (!workbook || !/\.xlsx$/i.test(workbook.name) || workbook.size > 5 * 1024 * 1024) {
+  if (useWorkbook && (!workbook || !/\.xlsx$/i.test(workbook.name) || !workbook.size || workbook.size > 5 * 1024 * 1024)) {
     showImportStatus("Выберите Excel-файл .xlsx размером до 5 МБ.", true);
     return;
   }
-  if (!images.length) {
+  if (usePhotos && !images.length) {
     showImportStatus("Выберите папку «ФОТО» с вложенными папками блоков.", true);
     return;
   }
   const describe = ({ webkitRelativePath, size }) => ({ path: webkitRelativePath, size });
   importBusy = true;
   drawImportForm();
-  showImportStatus("Проверяем Excel и имена фотографий…");
   try {
-    const plan = await request("/api/action", {
-      action: "nominee.import.plan",
-      workbook: await fileBase64(workbook, "таблицу Excel"),
-      photos: images.map(describe),
-    });
-    const photos = plan.matches.map(index => images[index]);
+    let photos = images;
+    if (mode === "both") {
+      showImportStatus("Проверяем Excel и имена фотографий…");
+      const plan = await request("/api/action", {
+        action: "nominee.import.plan",
+        workbook: await fileBase64(workbook, "таблицу Excel"),
+        photos: images.map(describe),
+      });
+      photos = plan.matches.map(index => images[index]);
+    }
     const manifest = new TextEncoder().encode(JSON.stringify({
-      workbookSize: workbook.size, photos: photos.map(describe),
+      workbookSize: workbook?.size ?? 0, photos: photos.map(describe),
     }));
     const length = new Uint8Array(4);
     new DataView(length.buffer).setUint32(0, manifest.length);
-    showImportStatus(`Загружаем фотографии · ${photos.length}`);
-    const body = new Blob([length, manifest, workbook, ...photos], { type: "application/octet-stream" });
+    showImportStatus(usePhotos ? `Загружаем фотографии · ${photos.length}` : "Импортируем таблицу…");
+    const body = new Blob([length, manifest, ...(workbook ? [workbook] : []), ...photos], { type: "application/octet-stream" });
     const response = await readResponse(await fetch("/api/nominees/import", { method: "POST", body }));
     receive(response.state);
-    importForm.reset();
-    showImportStatus(`Импорт завершён. Карточек обработано: ${response.imported}.`);
+    if (useWorkbook) workbookInput.value = "";
+    if (usePhotos) photoFolder.value = "";
+    if (mode === "photos") {
+      showImportStatus(`Загружено фото · ${response.uploadedPhotos}\nПривязано к карточкам · ${response.linkedPhotos}\nОжидают карточек · ${response.pendingPhotos}`);
+    } else if (mode === "workbook") {
+      showImportStatus(`Обработано карточек · ${response.imported}\nБез фото · ${response.missingPhotos}`);
+    } else {
+      showImportStatus(`Импорт завершён. Карточек обработано: ${response.imported}.`);
+    }
   } catch (error) {
     showImportStatus(error instanceof TypeError ? "Сервер не ответил. Повторите импорт." : error.message, true);
   } finally {

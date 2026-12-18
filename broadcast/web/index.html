@@ -214,20 +214,22 @@
       <div class="dialog-body import-fields">
         <div class="photo-fields">
           <label for="nominee-workbook">Таблица Excel (.xlsx)</label>
-          <input id="nominee-workbook" type="file" accept=".xlsx" aria-describedby="nominee-excel-help" required>
+          <input id="nominee-workbook" type="file" accept=".xlsx" aria-describedby="nominee-excel-help">
           <p class="helper" id="nominee-excel-help">Столбцы «Блок», «Подразделение», «Имя», «Фамилия». Должность можно добавить отдельным столбцом.</p>
+          <button class="button secondary" id="import-nominee-workbook" type="submit" value="workbook" disabled>Импортировать таблицу</button>
         </div>
         <div class="photo-fields">
           <label for="nominee-photo-folder">Папка «ФОТО»</label>
-          <input id="nominee-photo-folder" type="file" webkitdirectory multiple aria-describedby="nominee-folder-help" required>
-          <p class="helper" id="nominee-folder-help">Например, ФОТО/Блок 1/Анна Волкова.jpg. Возьмите имя и фамилию из таблицы и разделите их пробелом.</p>
+          <input id="nominee-photo-folder" type="file" webkitdirectory multiple aria-describedby="nominee-folder-help">
+          <p class="helper" id="nominee-folder-help">Например, ФОТО/Блок 1/Анна Волкова.jpg. Фото, загруженные до таблицы, привяжутся после её импорта.</p>
+          <button class="button secondary" id="import-nominee-photos" type="submit" value="photos" disabled>Загрузить фото</button>
         </div>
         <p id="nominee-import-status" class="status-text" role="status" hidden></p>
       </div>
       <footer class="dialog-footer">
         <div class="dialog-actions">
           <button type="button" class="button secondary" id="close-nominee-import">Закрыть</button>
-          <button class="button primary" id="run-nominee-import" type="submit" disabled>Импортировать</button>
+          <button class="button primary" id="run-nominee-import" type="submit" value="both" disabled>Импортировать всё</button>
         </div>
       </footer>
     </form>

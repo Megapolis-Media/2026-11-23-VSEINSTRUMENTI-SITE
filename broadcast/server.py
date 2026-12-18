@@ -130,8 +130,8 @@ def nominee_full_name(nominee):
     return f'{nominee["firstName"]} {nominee["lastName"]}'
 
 
-def import_photo_files(photos):
-    if not isinstance(photos, list) or not 1 <= len(photos) <= 5000:
+def import_photo_files(photos, *, allow_empty=False):
+    if not isinstance(photos, list) or len(photos) > 5000 or (not photos and not allow_empty):
         raise ActionError("Выберите папку «ФОТО» с вложенными папками блоков.")
     files = []
     for photo in photos:
@@ -151,13 +151,26 @@ def import_photo_files(photos):
     return files
 
 
-def import_plan(workbook, files):
+def import_rows(workbook):
     if not 0 < len(workbook) <= MAX_WORKBOOK:
         raise ActionError("Выберите Excel-файл .xlsx размером до 5 МБ.")
     try:
-        rows = parse_workbook(workbook)
+        return parse_workbook(workbook)
     except ValueError as exc:
         raise ActionError(str(exc)) from exc
+
+
+def import_photo_key(nominee, photos):
+    block = block_key(nominee_block(nominee))
+    key = block, name_key(nominee_full_name(nominee))
+    if key in photos:
+        return key
+    key = block, nominee.get("photoId")
+    return key if key in photos else None
+
+
+def import_plan(workbook, files):
+    rows = import_rows(workbook)
     photos_by_key = {}
     for index, (_, _, key) in enumerate(files):
         photos_by_key.setdefault(key, []).append(index)
@@ -165,12 +178,10 @@ def import_plan(workbook, files):
     errors = []
     used = {}
     for row in rows:
-        block = block_key(row["block"])
-        stem = nominee_full_name(row)
-        choices = photos_by_key.get((block, name_key(stem)), [])
-        if not choices and (photo_id := row.get("photoId")):
-            choices = photos_by_key.get((block, photo_id), [])
-            stem = photo_id
+        key = import_photo_key(row, photos_by_key)
+        choices = photos_by_key.get(key, [])
+        photo_id = row.get("photoId")
+        stem = photo_id if photo_id and (key is None or photo_id == key[1]) else nominee_full_name(row)
         label = f'Строка {row["row"]} · ФОТО/{row["block"]}/{stem}'
         if not choices:
             errors.append(f"{label} · фото не найдено.")
@@ -204,11 +215,17 @@ def match_import_catalog(rows, nominees):
         by_name.setdefault(nominee_import_key(item), []).append(item)
     matches = []
     replaced_ids = set()
+    seen = set()
     for row in rows:
         photo_id = row.get("photoId")
+        name = nominee_import_key(row)
+        key = name, photo_id
+        if key in seen:
+            raise ActionError(f'Строка {row["row"]}: карточка «{nominee_full_name(row)}» уже указана в таблице.')
+        seen.add(key)
         previous = by_id.get(photo_id)
         if previous is None:
-            candidates = by_name.get(nominee_import_key(row), [])
+            candidates = by_name.get(name, [])
             if photo_id:
                 # A legacy ID distinguishes people with the same name in one block.
                 candidates = [item for item in candidates if not item.get("photoId")]
@@ -259,6 +276,7 @@ class Studio:
         except FileNotFoundError:
             catalog = {}
         self.set_catalog([normalize_nominee(nominee) for nominee in catalog.get("nominees", [])])
+        self.pending_photos = {(block, stem): url for block, stem, url in catalog.get("pendingPhotos", [])}
         self.preferred_device = catalog.get("device", "")
         saved_model = catalog.get("captionModel", "")
         self.caption_model = saved_model if isinstance(saved_model, str) else ""
@@ -291,13 +309,16 @@ class Studio:
         self.stop_event = None
         self.closed = False
 
-    def persist(self, nominees, device, *, caption_variant=None, caption_model=None):
+    def persist(self, nominees, device, *, caption_variant=None, caption_model=None, pending_photos=None):
         if caption_variant is None:
             caption_variant = self.caption["variant"]
         if caption_model is None:
             caption_model = self.caption_model
+        if pending_photos is None:
+            pending_photos = self.pending_photos
         data = json.dumps({"nominees": nominees, "device": device, "captionVariant": caption_variant,
-                           "captionModel": caption_model},
+                           "captionModel": caption_model,
+                           "pendingPhotos": [(*key, url) for key, url in pending_photos.items()]},
                           ensure_ascii=False, indent=2).encode("utf-8")
         try:
             atomic_write(self.catalog_path, data)
@@ -363,7 +384,7 @@ class Studio:
     def clean_photo(self, url):
         if not url or self.is_active_photo(url):
             return
-        if any(nominee["photo"] == url for nominee in self.nominees):
+        if url in self.pending_photos.values() or any(nominee["photo"] == url for nominee in self.nominees):
             return
         name = url.removeprefix("/media/")
         if PHOTO_NAME.fullmatch(name):
@@ -430,51 +451,77 @@ class Studio:
             self.clean_photo(existing["photo"])
         return nominee["id"]
 
+    def imported_records(self, rows):
+        existing, replaced_ids = match_import_catalog(rows, self.nominees)
+        block_labels = {}
+        for item in self.nominees:
+            block = nominee_block(item)
+            block_labels.setdefault(block_key(block), block)
+        records = []
+        for row, previous in zip(rows, existing, strict=True):
+            block = row["block"]
+            record = {
+                **(previous or {}),
+                "id": previous["id"] if previous else uuid.uuid4().hex,
+                "name": nominee_full_name(row),
+                "firstName": row["firstName"], "lastName": row["lastName"],
+                "block": block_labels.setdefault(block_key(block), block), "category": row["category"],
+                "role": row["role"] or (previous.get("role", "") if previous else ""),
+                "photo": previous["photo"] if previous else "",
+            }
+            if photo_id := row.get("photoId"):
+                record["photoId"] = photo_id
+            records.append(record)
+        return records, replaced_ids
+
     def import_nominees(self, rows, photos):
         with self.condition:
             if self.closed:
                 raise ActionError("Студия завершает работу.", HTTPStatus.SERVICE_UNAVAILABLE)
-            existing, replaced_ids = match_import_catalog(rows, self.nominees)
-            block_labels = {}
-            for item in self.nominees:
-                block = nominee_block(item)
-                block_labels.setdefault(block_key(block), block)
-            new_records = []
+            records, replaced_ids = self.imported_records(rows) if rows else (self.nominees, set())
+            uploaded = {key: f"/media/{file.name}" for key, file in photos.items()}
+            pending = {**self.pending_photos, **uploaded}
+            replaced = [self.pending_photos[key] for key in uploaded if key in self.pending_photos]
+            used = set()
+            matched = []
+            for record in records:
+                key = import_photo_key(record, uploaded)
+                if key is None and rows and not record["photo"]:
+                    key = import_photo_key(record, pending)
+                if key is not None:
+                    if key in used:
+                        name = nominee_full_name(record)
+                        raise ActionError(f'Фото «{name}» в блоке «{nominee_block(record)}» подходит к нескольким карточкам.')
+                    used.add(key)
+                    replaced.append(record["photo"])
+                    record = {**record, "photo": pending[key]}
+                matched.append(record)
+            for key in used:
+                del pending[key]
+            updated = matched
+            if rows:
+                updated = [item for item in self.nominees if item["id"] not in replaced_ids] + matched
             inserted = []
-            replaced = []
             try:
-                for row, photo, previous in zip(rows, photos, existing, strict=True):
+                for photo in photos.values():
                     target = self.media / photo.name
                     photo.replace(target)
                     inserted.append(target)
-                    block = row["block"]
-                    record = {
-                        **(previous or {}),
-                        "id": previous["id"] if previous else uuid.uuid4().hex,
-                        "name": nominee_full_name(row),
-                        "firstName": row["firstName"], "lastName": row["lastName"],
-                        "block": block_labels.setdefault(block_key(block), block), "category": row["category"],
-                        "role": row["role"] or (previous.get("role", "") if previous else ""),
-                        "photo": f"/media/{target.name}",
-                    }
-                    if photo_id := row.get("photoId"):
-                        record["photoId"] = photo_id
-                    new_records.append(record)
-                    if previous:
-                        replaced.append(previous["photo"])
-                updated = [item for item in self.nominees if item["id"] not in replaced_ids] + new_records
-                self.persist(updated, self.preferred_device)
+                self.persist(updated, self.preferred_device, pending_photos=pending)
             except (ActionError, OSError) as exc:
                 for target in inserted:
                     self.clean_photo(f"/media/{target.name}")
                 if isinstance(exc, ActionError):
                     raise
                 raise ActionError("Не удалось сохранить фотографии.", HTTPStatus.INTERNAL_SERVER_ERROR) from exc
+            self.pending_photos = pending
             self.set_catalog(updated)
             for photo in replaced:
                 self.clean_photo(photo)
             self.changed()
-            return {"state": self.snapshot(), "imported": len(rows)}
+            return {"state": self.snapshot(), "imported": len(rows), "uploadedPhotos": len(uploaded),
+                    "linkedPhotos": len(used), "pendingPhotos": len(uploaded.keys() - used),
+                    "missingPhotos": sum(not record["photo"] for record in matched) if rows else 0}
 
     def show_nomination(self, block, page, *, after_delete=False):
         pages = self.nomination_pages.get(block, [])
@@ -906,20 +953,36 @@ class Request(BaseHTTPRequestHandler):
         if not isinstance(manifest, dict):
             raise ActionError("Некорректный список файлов.")
         workbook_size = manifest.get("workbookSize")
-        files = import_photo_files(manifest.get("photos"))
-        if (type(workbook_size) is not int or not 0 < workbook_size <= MAX_WORKBOOK or
+        files = import_photo_files(manifest.get("photos"), allow_empty=True)
+        if (type(workbook_size) is not int or not 0 <= workbook_size <= MAX_WORKBOOK or
                 4 + manifest_size + workbook_size + sum(size for _, size, _ in files) != length):
             raise ActionError("Размер файлов не совпадает с заявленным.")
-        rows, matches = import_plan(self.read_import_bytes(workbook_size), files)
-        if len(matches) != len(files):
-            raise ActionError("В загрузке есть лишние фотографии. Повторите импорт.")
+        if not workbook_size and not files:
+            raise ActionError("Выберите таблицу Excel или папку «ФОТО».")
+        workbook = self.read_import_bytes(workbook_size)
+        if workbook and files:
+            rows, matches = import_plan(workbook, files)
+            if len(matches) != len(files):
+                raise ActionError("В загрузке есть лишние фотографии. Повторите импорт.")
+        else:
+            rows = import_rows(workbook) if workbook else []
+
+        keys = set()
+        for path, size, key in files:
+            if not 0 < size <= MAX_PHOTO:
+                raise ActionError(f'«{path}» · размер фото должен быть от 1 байта до 8 МБ.')
+            if key in keys:
+                raise ActionError(f'«{path}» · в блоке есть несколько файлов с одним именем или ID фото.')
+            keys.add(key)
 
         studio = self.server.studio
+        if not files:
+            return studio.import_nominees(rows, {})
         try:
             with tempfile.TemporaryDirectory(prefix="import-", dir=studio.catalog_path.parent) as directory:
-                staged = []
+                staged = {}
                 first_error = ""
-                for path, size, _ in files:
+                for path, size, key in files:
                     data = self.read_import_bytes(size)
                     if first_error:
                         continue
@@ -930,10 +993,10 @@ class Request(BaseHTTPRequestHandler):
                         continue
                     target = Path(directory) / f"{uuid.uuid4().hex}.{extension}"
                     target.write_bytes(data)
-                    staged.append(target)
+                    staged[key] = target
                 if first_error:
                     raise ActionError(first_error)
-                return studio.import_nominees(rows, [staged[index] for index in matches])
+                return studio.import_nominees(rows, staged)
         except OSError as exc:
             raise ActionError("Не удалось записать файлы импорта.", HTTPStatus.INTERNAL_SERVER_ERROR) from exc
 

@@ -145,6 +145,7 @@ dialog::backdrop { background: #030b13d4; }
 .photo-actions small { color: var(--muted); }
 .import-fields { display: grid; gap: 18px; }
 .import-fields .helper { display: block; margin-top: 6px; }
+.import-fields .button { justify-self: start; }
 #nominee-import-status { white-space: pre-line; overflow-wrap: anywhere; }
 
 @media (max-width: 1020px) {
