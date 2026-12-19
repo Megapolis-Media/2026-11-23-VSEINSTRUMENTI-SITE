@@ -32,6 +32,7 @@
         <button type="button" role="tab" id="tab-chat" aria-controls="chat" aria-selected="false" tabindex="-1">Модерация чата</button>
         <button type="button" role="tab" id="tab-music" aria-controls="music" aria-selected="false" tabindex="-1">Музыкальные заявки</button>
         <button type="button" role="tab" id="tab-metrika" aria-controls="metrika" aria-selected="false" tabindex="-1">Яндекс.Метрика</button>
+        <button type="button" role="tab" id="tab-archive" aria-controls="archive" aria-selected="false" tabindex="-1">Аудиоархив</button>
       </div>
       <section class="admin-panel" id="phase" role="tabpanel" aria-labelledby="tab-phase" tabindex="0">
         <p id="phase-status" class="admin-current-phase" role="status"></p>
@@ -107,6 +108,23 @@
           <p class="admin-muted">Проверка использует сохранённые настройки и открывается в новой вкладке.</p>
           <p class="admin-notice" data-save-status role="status"></p>
         </form>
+      </section>
+      <section class="admin-panel" id="archive" role="tabpanel" aria-labelledby="tab-archive" hidden>
+        <form id="archive-form" class="admin-form">
+          <label>Аудиофайлы
+            <input name="files" type="file" accept=".mp3,.m4a,.ogg,.wav" multiple required aria-describedby="archive-help">
+          </label>
+          <p class="admin-muted" id="archive-help">MP3, M4A, OGG или WAV. До 35 МБ на файл, до 30 записей в архиве. Названия берутся из имён файлов. Записи появляются на сайте в режиме «После эфира».</p>
+          <div class="admin-actions">
+            <button class="button" type="submit">Загрузить записи</button>
+            <p class="admin-notice" id="archive-status" role="status"></p>
+          </div>
+        </form>
+        <div class="admin-section-heading">
+          <h3>Записи</h3>
+          <p class="admin-muted" id="archive-count"></p>
+        </div>
+        <ul class="admin-chat" id="admin-archive"></ul>
       </section>
     </div>
   </main>

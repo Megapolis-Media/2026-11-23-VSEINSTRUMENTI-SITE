@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readSettings, saveSettings, validText } from './store.mjs'
+import { createArchive } from './archive.mjs'
 
 const visitorId = /^[a-f0-9-]{36}$/
 const adminPrefix = '/api/admin/'
@@ -97,8 +98,9 @@ function syncQueue(db) {
   }
 }
 
-export function createApi(db, auth, { supportEnabled = false } = {}) {
+export function createApi(db, auth, { uploads, supportEnabled = false } = {}) {
   const sync = syncQueue(db)
+  const archive = createArchive(db, uploads, problem)
   if (process.env.SHEETS_WEBHOOK_URL) setInterval(sync, 30_000).unref()
 
   return async (request, response, url) => {
@@ -162,6 +164,13 @@ export function createApi(db, auth, { supportEnabled = false } = {}) {
       return json(response, { ok: true })
     }
     if (!auth.authorized(request)) throw problem(401, 'Требуется вход в админку.')
+    if (path === '/api/admin/archive' && method === 'POST') {
+      if (!request.headers.origin) throw problem(403, 'Загрузка доступна из админки сайта.')
+      return json(response, await archive.upload(request, url.searchParams.get('filename')), 201)
+    }
+    if (path === '/api/admin/archive' && method === 'DELETE') {
+      return json(response, await archive.remove((await input(request)).url))
+    }
     if (path === '/api/admin/state' && method === 'GET') {
       const messages = db.prepare('SELECT id, name, message, created, approved FROM chat ORDER BY approved ASC, id DESC LIMIT 200').all()
       const music = db.prepare('SELECT created, song, synced FROM music ORDER BY created DESC LIMIT 200').all()

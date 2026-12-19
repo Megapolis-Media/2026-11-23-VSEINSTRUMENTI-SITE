@@ -21,7 +21,7 @@ const data = resolve(process.env.VI_DATA_DIR || 'data')
 const uploads = join(data, 'media')
 const auth = createAdminAuth({ password: generatedPassword ?? configuredPassword, production })
 const support = await configureSupport({ production })
-const api = createApi(openStore(join(data, 'local.sqlite')), auth, { supportEnabled: Boolean(support) })
+const api = createApi(openStore(join(data, 'local.sqlite')), auth, { uploads, supportEnabled: Boolean(support) })
 const mime = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml',

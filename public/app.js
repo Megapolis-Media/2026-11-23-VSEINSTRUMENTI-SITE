@@ -428,7 +428,7 @@ function setupArchive(config, radio) {
     play.append(responsiveIcon('archive-play', 'archive-play-mobile'))
     const download = create('a', 'archive-download')
     download.href = record.url
-    download.download = ''
+    download.download = record.filename ? record.title + record.filename.slice(record.filename.lastIndexOf('.')) : ''
     download.target = '_blank'
     download.rel = 'noopener noreferrer'
     download.setAttribute('aria-label', 'Скачать ' + record.title)
