@@ -284,7 +284,7 @@ archiveForm.addEventListener('submit', event => {
   const status = get('archive-status')
   if (!files.length) return
   if (currentSettings.archive.length + files.length > archiveLimit) {
-    return notice(status, 'В архиве можно хранить до 30 записей. Выберите меньше файлов или освободите место.', true)
+    return notice(status, `В архиве можно хранить до ${archiveLimit} записей. Выберите меньше файлов или освободите место.`, true)
   }
   const invalid = files.find(file => !file.size || file.size > archiveFileLimit ||
     !archiveExtensions.includes(file.name.split('.').pop().toLowerCase()))

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
-import { mkdir, open, rename, rm } from 'node:fs/promises'
+import { createWriteStream, mkdirSync, readdirSync, statfsSync, statSync } from 'node:fs'
+import { open, rename, rm } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { archiveExtensions, archiveFileLimit, archiveLimit } from '../public/archive-settings.js'
@@ -8,6 +8,19 @@ import { readSettings, updateArchive, validText } from './store.mjs'
 
 const mediaPrefix = '/media/archive/'
 const uploadName = /^[a-f0-9-]{36}\.(mp3|m4a|ogg|wav)$/
+const archiveQuota = archiveLimit * archiveFileLimit
+const reserveMiB = Number(process.env.VI_ARCHIVE_MIN_FREE_MIB ?? 5120)
+if (!Number.isSafeInteger(reserveMiB) || reserveMiB < 1) throw new Error('Invalid VI_ARCHIVE_MIN_FREE_MIB')
+const reserveBytes = BigInt(reserveMiB) * 1024n * 1024n
+
+export function archiveDownload(record) {
+  if (!uploadName.test(record.filename) || record.url !== mediaPrefix + record.filename) return
+  const extension = extname(record.filename)
+  const title = record.title.replace(/[/\\:*?"<>|\u0000-\u001f\u007f]/g, '_').trim() || 'audio'
+  const filename = encodeURIComponent((title + extension).toWellFormed()).replace(/['()*]/g,
+    character => '%' + character.charCodeAt(0).toString(16).toUpperCase())
+  return `attachment; filename="audio${extension}"; filename*=UTF-8''${filename}`
+}
 
 async function matchesFormat(path, extension) {
   const file = await open(path, 'r')
@@ -28,8 +41,8 @@ async function matchesFormat(path, extension) {
 }
 
 export function createArchive(db, uploads, problem) {
-  let pending = 0
-  const archiveFull = () => problem(409, 'В архиве можно хранить до 30 записей.')
+  const pending = new Map()
+  const archiveFull = () => problem(409, `В архиве можно хранить до ${archiveLimit} записей.`)
 
   return {
     async upload(request, filename) {
@@ -42,17 +55,30 @@ export function createArchive(db, uploads, problem) {
       if (!archiveExtensions.includes(format)) throw problem(415, 'Выберите аудиофайл MP3, M4A, OGG или WAV.')
       const title = validText(originalName.slice(0, -extension.length).replace(/[\x00-\x1f\x7f]/g, ''), 220)
       if (!title) throw problem(400, 'Укажите название в имени файла.')
-      if (readSettings(db).archive.length + pending >= archiveLimit) throw archiveFull()
+      if (readSettings(db).archive.length + pending.size >= archiveLimit) throw archiveFull()
 
       const directory = join(uploads, 'archive')
+      mkdirSync(directory, { recursive: true })
+      const reserved = [...pending.values()].reduce((total, bytes) => total + bytes, 0)
+      let used = 0
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        if (!entry.isFile() || pending.has(entry.name) || pending.has(entry.name.replace(/\.part$/, ''))) continue
+        used += statSync(join(directory, entry.name), { throwIfNoEntry: false })?.size ?? 0
+      }
+      if (used + reserved + size > archiveQuota) {
+        throw problem(507, 'Лимит места для аудиоархива исчерпан (1750 МиБ). Удалите ненужные записи.')
+      }
+      const disk = statfsSync(directory, { bigint: true })
+      if (disk.bavail * disk.bsize - BigInt(reserved + size) < reserveBytes) {
+        throw problem(507, 'Загрузка остановлена для сохранения резерва диска. Обратитесь к администратору сервера.')
+      }
       const name = `${randomUUID()}.${format}`
       const temporary = join(directory, name + '.part')
       const target = join(directory, name)
-      pending++
+      pending.set(name, size)
       let renamed = false
       let saved = false
       try {
-        await mkdir(directory, { recursive: true })
         await pipeline(request, createWriteStream(temporary, { flags: 'wx' }))
         if (!await matchesFormat(temporary, format)) throw problem(415, 'Содержимое файла не соответствует его формату.')
         await rename(temporary, target)
@@ -64,8 +90,8 @@ export function createArchive(db, uploads, problem) {
         saved = true
         return archive
       } finally {
-        pending--
         if (!saved) await rm(renamed ? target : temporary, { force: true }).catch(console.error)
+        pending.delete(name)
       }
     },
 

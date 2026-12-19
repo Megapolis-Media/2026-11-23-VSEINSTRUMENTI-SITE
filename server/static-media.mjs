@@ -29,7 +29,7 @@ export function sendRaw(request, response, size, type, read, range = rangeOf(req
   const start = range ? (range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]))) : 0
   const end = range?.[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
   if (range && (start >= size || end < start)) {
-    response.writeHead(416, { 'Content-Range': 'bytes */' + size }).end()
+    response.writeHead(416, { 'Content-Range': 'bytes */' + size, 'Accept-Ranges': 'bytes' }).end()
     return
   }
   const headers = { 'Content-Type': type, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' }
@@ -52,23 +52,24 @@ function encodeFile(file, modified, encoding) {
   return job
 }
 
-export async function serveStatic(request, response, { file, metadata, type, asset, media }) {
+export async function serveStatic(request, response, { file, metadata, type, asset, media, mediaId }) {
   const modified = metadata.mtime.toUTCString()
   const ifRange = request.headers['if-range']
-  const range = !ifRange || ifRange === modified ? rangeOf(request.headers.range) : null
+  const mediaTag = mediaId && `"${mediaId}-${metadata.size}-${metadata.mtimeMs}"`
+  const range = !ifRange || ifRange === modified || ifRange === mediaTag ? rangeOf(request.headers.range) : null
   const compressible = metadata.size >= 1024 && metadata.size <= 256 * 1024
     && /^(text\/|image\/svg\+xml)/.test(type)
   const encoding = !range && compressible ? chooseEncoding(request.headers['accept-encoding']) : ''
   if (compressible) response.setHeader('Vary', 'Accept-Encoding')
 
   if (!response.hasHeader('Cache-Control')) {
-    const etag = `W/"${metadata.size.toString(16)}-${Math.trunc(metadata.mtimeMs).toString(16)}-${encoding}"`
-    response.setHeader('Cache-Control', asset ? 'public, max-age=3600' : media ? 'private, no-cache' : 'no-cache')
+    const etag = mediaTag ?? `W/"${metadata.size.toString(16)}-${Math.trunc(metadata.mtimeMs).toString(16)}-${encoding}"`
+    response.setHeader('Cache-Control', asset ? 'public, max-age=3600' : media ? 'private, no-cache, no-transform' : 'no-cache')
     response.setHeader('ETag', etag)
     response.setHeader('Last-Modified', modified)
     const ifNoneMatch = request.headers['if-none-match']
     const unchanged = ifNoneMatch !== undefined
-      ? ifNoneMatch.split(',').some(tag => tag.trim() === '*' || tag.trim().replace(/^W\//, '') === etag.slice(2))
+      ? ifNoneMatch.split(',').some(tag => tag.trim() === '*' || tag.trim().replace(/^W\//, '') === etag.replace(/^W\//, ''))
       : Date.parse(request.headers['if-modified-since']) >= Date.parse(modified)
     if (unchanged) return response.writeHead(304).end()
   }
