@@ -50,6 +50,7 @@ PAGES = {"/": "index.html", **DISPLAY_PAGES}
 DISPLAY_ASSETS = {"display.css", "display.js", "favicon.svg", "digit-reveal.wav", "digit-clear.wav"}
 ASSETS = DISPLAY_ASSETS | {"admin.css", "admin.js", "studio.webp"}
 DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence", "variant", "source", "stream")
+DIGIT_BACKGROUND_MIN_DB = -80
 CAPTION_VARIANTS = (1, 2, 3, 4, 5, 6, 7)
 CAPTION_PAUSE_SECONDS = 10
 CAPTION_TEST_PHRASES = (
@@ -279,6 +280,13 @@ class Studio:
         self.set_catalog([normalize_nominee(nominee) for nominee in catalog.get("nominees", [])])
         self.pending_photos = {(block, stem): url for block, stem, url in catalog.get("pendingPhotos", [])}
         self.preferred_device = catalog.get("device", "")
+        background = catalog.get("digitBackground")
+        if not isinstance(background, dict):
+            background = {}
+        level = background.get("levelDb", -24)
+        if level is not None and (type(level) is not int or not DIGIT_BACKGROUND_MIN_DB <= level <= 0):
+            level = -24
+        self.digit_background = dict(enabled=background.get("enabled") is True, levelDb=level)
         saved_model = catalog.get("captionModel", "")
         self.caption_model = saved_model if isinstance(saved_model, str) else ""
         self.model_in_use = "light"
@@ -310,15 +318,18 @@ class Studio:
         self.stop_event = None
         self.closed = False
 
-    def persist(self, nominees, device, *, caption_variant=None, caption_model=None, pending_photos=None):
+    def persist(self, nominees, device, *, caption_variant=None, caption_model=None, pending_photos=None,
+                digit_background=None):
         if caption_variant is None:
             caption_variant = self.caption["variant"]
         if caption_model is None:
             caption_model = self.caption_model
         if pending_photos is None:
             pending_photos = self.pending_photos
+        if digit_background is None:
+            digit_background = self.digit_background
         data = json.dumps({"nominees": nominees, "device": device, "captionVariant": caption_variant,
-                           "captionModel": caption_model,
+                           "captionModel": caption_model, "digitBackground": digit_background,
                            "pendingPhotos": [(*key, url) for key, url in pending_photos.items()]},
                           ensure_ascii=False, indent=2).encode("utf-8")
         try:
@@ -346,7 +357,7 @@ class Studio:
     def snapshot(self, *, display_only=False):
         with self.condition:
             state = dict(version=self.version, nomination=self.nomination, digits=self.digits,
-                         round=self.round, caption=self.caption)
+                         round=self.round, caption=self.caption, digitBackground=self.digit_background)
             if display_only:
                 state["caption"] = {field: self.caption[field] for field in DISPLAY_CAPTION_FIELDS}
             else:
@@ -776,6 +787,22 @@ class Studio:
             elif command == "digit.clear":
                 self.digits.clear()
                 self.round += 1
+            elif command in ("digit.background.enabled", "digit.background.level"):
+                background = self.digit_background.copy()
+                if command == "digit.background.enabled":
+                    enabled = form.get("enabled")
+                    if type(enabled) is not bool:
+                        raise ActionError("Укажите, включён ли служебный фон.")
+                    background["enabled"] = enabled
+                else:
+                    level = form.get("levelDb")
+                    if "levelDb" not in form or (level is not None and
+                            (type(level) is not int or not DIGIT_BACKGROUND_MIN_DB <= level <= 0)):
+                        raise ActionError("Укажите уровень фона от −80 до 0 дБ или −∞.")
+                    background["levelDb"] = level
+                if background != self.digit_background:
+                    self.persist(self.nominees, self.preferred_device, digit_background=background)
+                    self.digit_background = background
             else:
                 raise ActionError("Действие не найдено.", HTTPStatus.NOT_FOUND)
             self.changed()

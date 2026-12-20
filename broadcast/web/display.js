@@ -520,27 +520,16 @@ function nominees() {
   };
 }
 
-function keepOutputActive(context) {
-  // Keep the output active during digital silence without adding a steady tone.
-  const buffer = context.createBuffer(1, context.sampleRate, context.sampleRate);
-  const samples = buffer.getChannelData(0);
-  for (let index = 0; index < samples.length; index += 1) {
-    samples[index] = (Math.random() - Math.random()) / 16384;
-  }
-  const source = context.createBufferSource();
-  source.buffer = buffer;
-  source.loop = true;
-  source.connect(context.destination);
-  source.start();
-}
-
 function digitSounds() {
   if (!window.AudioContext) return;
   const context = new AudioContext();
-  keepOutputActive(context);
   const files = { reveal: "/digit-reveal.wav", clear: "/digit-clear.wav" };
   const sounds = {};
   const playing = {};
+  let backgroundBuffer;
+  let backgroundSource;
+  let backgroundGain;
+  let backgroundLevel = null;
 
   for (const [cue, url] of Object.entries(files)) {
     fetch(url).then(response => response.arrayBuffer())
@@ -552,7 +541,44 @@ function digitSounds() {
     if (context.state === "suspended") context.resume().catch(() => {});
   });
 
-  return cue => {
+  function setBackground(settings) {
+    const level = settings?.enabled && Number.isFinite(settings.levelDb) ? settings.levelDb : null;
+    if (level === backgroundLevel) return;
+    backgroundLevel = level;
+    if (level === null) {
+      if (backgroundSource) {
+        backgroundSource.stop();
+        backgroundSource.disconnect();
+        backgroundGain.disconnect();
+        backgroundSource = undefined;
+      }
+      return;
+    }
+
+    const gain = Math.pow(10, level / 20);
+    if (backgroundSource) {
+      backgroundGain.gain.value = gain;
+      return;
+    }
+    if (!backgroundBuffer) {
+      // Quiet triangular noise keeps the audio output active during pauses.
+      backgroundBuffer = context.createBuffer(1, context.sampleRate, context.sampleRate);
+      const samples = backgroundBuffer.getChannelData(0);
+      for (let index = 0; index < samples.length; index += 1) {
+        samples[index] = (Math.random() - Math.random()) / 16384;
+      }
+    }
+    backgroundGain = context.createGain();
+    backgroundGain.gain.value = gain;
+    backgroundGain.connect(context.destination);
+    backgroundSource = context.createBufferSource();
+    backgroundSource.buffer = backgroundBuffer;
+    backgroundSource.loop = true;
+    backgroundSource.connect(backgroundGain);
+    backgroundSource.start();
+  }
+
+  function playCue(cue) {
     if (context.state !== "running" || !sounds[cue]) return;
     playing[cue]?.stop();
     const source = context.createBufferSource();
@@ -563,10 +589,11 @@ function digitSounds() {
     };
     playing[cue] = source;
     source.start();
-  };
+  }
+  return { playCue, setBackground };
 }
 
-function digits(playCue) {
+function digits(sounds) {
   const balls = fromTemplate("#digits-template");
   const slots = [...balls.children];
   stage.append(balls);
@@ -598,7 +625,7 @@ function digits(playCue) {
     slots[count].append(ball);
     count += 1;
     balls.hidden = false;
-    if (count > silentUntil) playCue?.("reveal");
+    if (count > silentUntil) sounds?.playCue("reveal");
 
     pending = setTimeout(() => {
       pending = 0;
@@ -607,12 +634,13 @@ function digits(playCue) {
   }
 
   return (state, baseline = false) => {
+    sounds?.setBackground(state.digitBackground);
     const next = state.digits.slice(0, slots.length);
     const roundChanged = state.round !== round;
     const replaced = wanted.slice(0, count).some((digit, index) => digit !== next[index]);
     const syncing = baseline || round === undefined || state.round < round || (!roundChanged && replaced);
     if (roundChanged || replaced) {
-      if (!syncing && roundChanged && wanted.length) playCue?.("clear");
+      if (!syncing && roundChanged && wanted.length) sounds?.playCue("clear");
       reset();
     }
     if (syncing) silentUntil = next.length;

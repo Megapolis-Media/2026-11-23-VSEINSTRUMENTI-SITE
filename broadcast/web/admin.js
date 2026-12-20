@@ -242,6 +242,18 @@ function drawCaptionModel() {
   byId("caption-model-light").disabled = captionModelPath.disabled || !path;
 }
 
+const digitBackgroundLevel = byId("digit-background-level");
+const digitBackgroundToggle = byId("digit-background-toggle");
+const digitBackgroundError = byId("digit-background-error");
+let savedBackgroundLevel;
+
+function showBackgroundLevel() {
+  const value = Number(digitBackgroundLevel.value);
+  const label = value === Number(digitBackgroundLevel.min) ? "−∞ дБ" : `${String(value).replace("-", "−")} дБ`;
+  setText(byId("digit-background-value"), label);
+  digitBackgroundLevel.setAttribute("aria-valuetext", label);
+}
+
 function drawDigits() {
   const digits = state?.digits ?? [];
   const key = JSON.stringify(digits);
@@ -256,6 +268,15 @@ function drawDigits() {
   }
   digitButtons.forEach((button) => { button.disabled = !connected || pending || digits.length >= 3; });
   byId("clear-digits").disabled = !connected || pending || !digits.length;
+
+  const background = state?.digitBackground;
+  if (background && background.levelDb !== savedBackgroundLevel) {
+    savedBackgroundLevel = background.levelDb;
+    digitBackgroundLevel.value = savedBackgroundLevel ?? digitBackgroundLevel.min;
+    showBackgroundLevel();
+  }
+  digitBackgroundLevel.disabled = digitBackgroundToggle.disabled = !connected || pending || !background;
+  setText(digitBackgroundToggle, background?.enabled ? "Выключить фон" : "Включить фон");
 }
 
 function render() {
@@ -451,6 +472,21 @@ for (const button of digitButtons) {
   button.addEventListener("click", () => action("digit.add", { digit: Number(button.dataset.digit) }));
 }
 byId("clear-digits").addEventListener("click", () => action("digit.clear"));
+digitBackgroundLevel.addEventListener("input", showBackgroundLevel);
+digitBackgroundLevel.addEventListener("change", async () => {
+  const hadFocus = document.activeElement === digitBackgroundLevel;
+  const value = Number(digitBackgroundLevel.value);
+  const levelDb = value === Number(digitBackgroundLevel.min) ? null : value;
+  await action("digit.background.level", { levelDb }, digitBackgroundError);
+  digitBackgroundLevel.value = savedBackgroundLevel ?? digitBackgroundLevel.min;
+  showBackgroundLevel();
+  if (hadFocus && document.activeElement === document.body && !digitBackgroundLevel.disabled) {
+    digitBackgroundLevel.focus({ preventScroll: true });
+  }
+});
+digitBackgroundToggle.addEventListener("click", () => {
+  action("digit.background.enabled", { enabled: !state.digitBackground.enabled }, digitBackgroundError);
+});
 byId("close-dialog").addEventListener("click", () => dialog.close());
 byId("cancel-dialog").addEventListener("click", () => dialog.close());
 dialog.addEventListener("cancel", (event) => {

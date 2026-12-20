@@ -118,6 +118,11 @@ meter::-moz-meter-bar { background: var(--green); }
 .digit-slots span[data-filled] { color: #fff; background: #842536; border-color: #c94f5a; }
 .keypad { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .keypad button { padding: 0; font-weight: 730; font-size: 18px; font-variant-numeric: tabular-nums; }
+.digit-background { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); display: grid; grid-template-columns: minmax(0, 1fr) 60px; align-items: center; gap: 4px 8px; }
+.digit-background label, .digit-background p { grid-column: 1 / -1; margin: 0; }
+.digit-background input[type="range"] { width: 100%; margin: 0; padding: 0; border: 0; background: transparent; accent-color: var(--red); }
+.digit-background output { text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+.digit-background button { grid-column: 1 / -1; margin-top: 4px; }
 .monitor .section-title h2 { display: inline-flex; align-items: center; gap: 8px; }
 .monitor .section-title svg { width: 19px; height: 19px; color: #b3c9df; }
 .monitor figure { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: #0c2032; }
