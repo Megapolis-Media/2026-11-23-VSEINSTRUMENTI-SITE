@@ -520,9 +520,24 @@ function nominees() {
   };
 }
 
+function keepOutputActive(context) {
+  // Keep the output active during digital silence without adding a steady tone.
+  const buffer = context.createBuffer(1, context.sampleRate, context.sampleRate);
+  const samples = buffer.getChannelData(0);
+  for (let index = 0; index < samples.length; index += 1) {
+    samples[index] = (Math.random() - Math.random()) / 16384;
+  }
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  source.connect(context.destination);
+  source.start();
+}
+
 function digitSounds() {
   if (!window.AudioContext) return;
   const context = new AudioContext();
+  keepOutputActive(context);
   const files = { reveal: "/digit-reveal.wav", clear: "/digit-clear.wav" };
   const sounds = {};
   const playing = {};
