@@ -561,11 +561,11 @@ function digitSounds() {
       return;
     }
     if (!backgroundBuffer) {
-      // Quiet triangular noise keeps the audio output active during pauses.
+      // Triangular noise at approximately −52 dBFS RMS with the slider at 0 dB.
       backgroundBuffer = context.createBuffer(1, context.sampleRate, context.sampleRate);
       const samples = backgroundBuffer.getChannelData(0);
       for (let index = 0; index < samples.length; index += 1) {
-        samples[index] = (Math.random() - Math.random()) / 16384;
+        samples[index] = (Math.random() - Math.random()) * (100 / 16384);
       }
     }
     backgroundGain = context.createGain();
