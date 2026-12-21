@@ -440,7 +440,11 @@ body.caption-demo-page { overflow: auto; background: radial-gradient(ellipse at 
   100% { opacity: 1; transform: translateY(0) rotateX(0) scale(1); }
 }
 
+:root[data-nomination-motion="reduced"] :is(.nomination, .nominee) { animation: none; }
+
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; }
-  .nomination--leaving { display: none; }
+  :root:not([data-nomination-motion="full"]) *,
+  :root:not([data-nomination-motion="full"]) *::before,
+  :root:not([data-nomination-motion="full"]) *::after { animation: none !important; }
+  :root:not([data-nomination-motion="full"]) .nomination--leaving { display: none; }
 }

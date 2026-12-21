@@ -457,21 +457,29 @@ function renderNominee(nominee, index) {
   return card;
 }
 
-function nominees() {
+function nominees(preview, reducedMotion) {
+  const motionMode = reducedMotion ? "reduced" : preview ? "system" : "full";
+  document.documentElement.dataset.nominationMotion = motionMode;
   let signature;
   let active;
   let leaving;
+  let leavingTimer;
   let copyObserver;
 
-  function hideActive() {
+  function removeLeaving() {
+    clearTimeout(leavingTimer);
     leaving?.remove();
     leaving = undefined;
+  }
+
+  function hideActive() {
+    removeLeaving();
     if (!active) return;
     copyObserver?.disconnect();
     copyObserver = undefined;
     const outgoing = active;
     active = undefined;
-    if (motion.matches) {
+    if (reducedMotion || (preview && motion.matches)) {
       outgoing.remove();
       return;
     }
@@ -480,10 +488,13 @@ function nominees() {
     outgoing.classList.add("nomination--leaving");
     outgoing.setAttribute("aria-hidden", "true");
     leaving = outgoing;
-    setTimeout(() => {
-      outgoing.remove();
-      if (leaving === outgoing) leaving = undefined;
-    }, 210);
+    outgoing.addEventListener("animationend", event => {
+      if (event.target === outgoing && event.animationName === "nomination-out" && leaving === outgoing) {
+        removeLeaving();
+      }
+    });
+    // Keep the slide until the rendered transition ends, with a fallback if CSS is unavailable.
+    leavingTimer = setTimeout(removeLeaving, 1000);
   }
 
   return ({ nomination }) => {
@@ -781,7 +792,11 @@ const name = location.pathname.split("/").filter(Boolean).at(-1);
 const options = new URLSearchParams(location.search);
 const demo = name === "captions" ? options.get("demo") : null;
 const preview = options.get("preview") === "1";
-const views = { captions: captionDisplay, nominees, digits: () => digits(preview ? undefined : digitSounds()) };
+const views = {
+  captions: captionDisplay,
+  nominees: () => nominees(preview, options.get("motion") === "reduce"),
+  digits: () => digits(preview ? undefined : digitSounds()),
+};
 if (demo === "all") {
   compareCaptions();
 } else if (Object.hasOwn(views, name)) {
