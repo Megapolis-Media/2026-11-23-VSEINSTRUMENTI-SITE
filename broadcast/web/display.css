@@ -268,7 +268,7 @@ body.caption-demo-page { overflow: auto; background: radial-gradient(ellipse at 
   background: linear-gradient(160deg, #193b56, #0b1c2b 82%);
   box-shadow: 0 .4vh 1.6vh #0004;
   font-size: var(--card-type);
-  overflow: hidden;
+  overflow: visible;
   animation: nominee-in 380ms calc(var(--nominee-index) * 22ms) var(--enter) both;
 }
 
@@ -323,7 +323,9 @@ body.caption-demo-page { overflow: auto; background: radial-gradient(ellipse at 
   font-size: 1em;
   font-weight: 800;
   letter-spacing: -.024em;
-  line-height: 1.2;
+  /* Reserve space for descenders even when CEF rounds the line box to whole pixels. */
+  line-height: 1.28;
+  padding-block: .04em .22em;
 }
 
 .nominee__role {
