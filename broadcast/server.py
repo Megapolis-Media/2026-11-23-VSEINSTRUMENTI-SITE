@@ -299,19 +299,14 @@ class Studio:
         self.digit_background = dict(enabled=background.get("enabled") is True, levelDb=level)
         saved_model = catalog.get("captionModel", "")
         self.caption_model = saved_model if isinstance(saved_model, str) else ""
-        self.model_in_use = "light"
+        self.model_in_use = "selected" if self.caption_model else "light"
         self.model_warning = ""
-        if self.caption_model:
-            try:
-                audio.model_directory(self.caption_model)
-                self.model_in_use = "full"
-            except RuntimeError:
-                self.model_warning = audio.FULL_MODEL_FALLBACK
         variant = catalog.get("captionVariant")
         if type(variant) is not int or variant not in CAPTION_VARIANTS:
             variant = 2
         self.condition = threading.Condition()
         self.device_lock = threading.Lock()
+        self.model_lock = threading.Lock()
         self.devices = []
         self.version = 0
         self.nomination = None
@@ -642,24 +637,42 @@ class Studio:
             self.caption["partial"] = value
 
     def select_caption_model(self, path):
-        if self.worker_source == "audio":
-            raise ActionError("Остановите распознавание, чтобы сменить модель.", HTTPStatus.CONFLICT)
         path = field(path, "Путь к папке модели", 1024)
         if path.startswith('"') and path.endswith('"'):
             path = path[1:-1].strip()
-        if path:
-            try:
-                path = str(audio.model_directory(path))
-            except RuntimeError as exc:
-                raise ActionError(str(exc)) from exc
-        if path != self.caption_model:
-            self.persist(self.nominees, self.preferred_device, caption_model=path)
-            self.caption_model = path
-        self.model_in_use = "full" if path else "light"
-        self.model_warning = ""
+        if not self.model_lock.acquire(blocking=False):
+            raise ActionError("Папка модели уже проверяется.", HTTPStatus.CONFLICT)
+        try:
+            with self.condition:
+                self.check_model_change()
+            if path:
+                try:
+                    path = audio.check_model_directory(path)
+                except RuntimeError as exc:
+                    raise ActionError(str(exc)) from exc
+            with self.condition:
+                self.check_model_change()
+                if path != self.caption_model:
+                    self.persist(self.nominees, self.preferred_device, caption_model=path)
+                    self.caption_model = path
+                self.model_in_use = "selected" if path else "light"
+                self.model_warning = ""
+                self.changed()
+                return {"state": self.snapshot(), "savedId": None}
+        finally:
+            self.model_lock.release()
+
+    def check_model_change(self):
+        if self.closed:
+            raise ActionError("Студия завершает работу.", HTTPStatus.SERVICE_UNAVAILABLE)
+        if self.worker_source == "audio":
+            raise ActionError("Остановите распознавание, чтобы сменить модель.", HTTPStatus.CONFLICT)
 
     def start_worker(self, device):
         source = self.caption["source"]
+        if source == "audio" and self.caption_model:
+            self.model_in_use = "loading"
+            self.model_warning = ""
         self.stop_event = threading.Event()
         self.clear_transcript(status="starting", device=device)
         self.worker_source = source
@@ -753,14 +766,18 @@ class Studio:
                 else:
                     if stream != self.caption["stream"]:
                         error = ""
+                    if self.model_in_use == "loading":
+                        self.model_in_use = "selected"
                     self.caption.update(status="error" if error else "idle", error=error, partial="", level=0)
                 self.changed()
 
     def action(self, form):
+        command = form.get("action")
+        if command == "caption.model":
+            return self.select_caption_model(form.get("path"))
         with self.condition:
             if self.closed:
                 raise ActionError("Студия завершает работу.", HTTPStatus.SERVICE_UNAVAILABLE)
-            command = form.get("action")
             saved = None
             if command == "caption.start":
                 self.start_capture(form.get("device"))
@@ -768,8 +785,6 @@ class Studio:
                 self.stop_capture()
             elif command == "caption.source":
                 self.select_caption_source(form.get("source"), form.get("device"))
-            elif command == "caption.model":
-                self.select_caption_model(form.get("path"))
             elif command == "caption.toggle":
                 self.caption["visible"] = not self.caption["visible"]
             elif command == "caption.variant":

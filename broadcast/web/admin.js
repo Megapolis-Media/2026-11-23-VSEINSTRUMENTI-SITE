@@ -41,6 +41,7 @@ let state;
 let connected = false;
 let pending = false;
 let deviceBusy = false;
+let modelBusy = false;
 let deviceError = "";
 let editorBusy = false;
 let importBusy = false;
@@ -188,7 +189,8 @@ function drawAudio() {
   if (!testing && locked && [...audioInput.options].some(({ value }) => value === caption.device)) {
     audioInput.value = caption.device;
   }
-  capture.disabled = !connected || pending || status === "stopping" || (!active && !testing && (!audioInput.value || deviceBusy));
+  capture.disabled = !connected || pending || status === "stopping" ||
+    (!active && !testing && (!audioInput.value || deviceBusy || modelBusy));
   setText(capture, active || status === "stopping" ? "Остановить" : "Запустить");
   capture.classList.toggle("primary", !active && status !== "stopping");
   capture.classList.toggle("secondary", active || status === "stopping");
@@ -212,12 +214,13 @@ function drawAudio() {
     button.setAttribute("aria-pressed", String(button.dataset.captionVariant === variant));
   }
   const error = (testing ? "" : deviceError) || caption?.error;
-  const key = JSON.stringify([source, status, error]);
+  const loadingModel = !testing && status === "starting" && state?.captionModel?.active === "loading";
+  const key = JSON.stringify([source, status, error, loadingModel]);
   if (audioSignature !== key) {
     audioSignature = key;
     const label = byId("capture-status");
     const labels = testing ? testLabels : captureLabels;
-    setText(label, labels[status] ?? labels.idle);
+    setText(label, loadingModel ? "Загружаем полную модель…" : labels[status] ?? labels.idle);
     label.dataset.live = status === "listening";
     label.dataset.error = status === "error";
     message(byId("audio-error"), error);
@@ -231,13 +234,19 @@ function drawCaptionModel() {
     captionModelPath.value = path;
     message(captionModelError);
   }
-  setText(byId("caption-model-status"), active === "full" ? "Модель · Полная" : "Модель · Встроенная лёгкая");
+  const labels = {
+    full: "Модель · Полная",
+    selected: "Полная модель выбрана",
+    loading: "Загружаем полную модель…",
+    light: "Модель · Встроенная лёгкая",
+  };
+  setText(byId("caption-model-status"), modelBusy ? "Проверяем папку модели…" : labels[active] ?? labels.light);
   message(byId("caption-model-warning"), warning);
   const status = state?.caption.status;
   const locked = status === "stopping" || (state?.caption.source === "audio" &&
     (status === "starting" || status === "listening"));
   byId("caption-model-locked").hidden = !locked;
-  captionModelPath.disabled = !connected || pending || locked;
+  captionModelPath.disabled = !connected || pending || locked || modelBusy;
   byId("caption-model-connect").disabled = captionModelPath.disabled;
   byId("caption-model-light").disabled = captionModelPath.disabled || !path;
 }
@@ -293,12 +302,13 @@ function receive(next, newConnection = false) {
   updatePreview();
 }
 
-async function request(url, body) {
+async function request(url, body, signal) {
   const options = body ? {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  } : undefined;
+    signal,
+  } : { signal };
   return readResponse(await fetch(url, options));
 }
 
@@ -432,17 +442,33 @@ capture.addEventListener("click", () => {
   else action("caption.start", { device: audioInput.value });
 });
 byId("toggle-caption").addEventListener("click", () => action("caption.toggle"));
-byId("caption-model-form").addEventListener("submit", async event => {
+async function saveCaptionModel(path) {
+  if (modelBusy || !connected) return;
+  modelBusy = true;
+  message(captionModelError);
+  render();
+  try {
+    const result = await request("/api/action", { action: "caption.model", path }, AbortSignal.timeout(12000));
+    receive(result.state);
+    captionModelPath.value = state.captionModel.path;
+  } catch (error) {
+    const reason = error.name === "TimeoutError" ? "Папка модели не ответила вовремя. Проверьте путь." : error.message;
+    message(captionModelError, error instanceof TypeError ? "Сервер не ответил. Проверьте подключение." : reason);
+  } finally {
+    modelBusy = false;
+    render();
+  }
+}
+byId("caption-model-form").addEventListener("submit", event => {
   event.preventDefault();
   const path = captionModelPath.value.trim();
   if (!path) {
     message(captionModelError, "Укажите путь к распакованной папке модели.");
     return;
   }
-  const result = await action("caption.model", { path }, captionModelError);
-  if (result) captionModelPath.value = result.state.captionModel.path;
+  saveCaptionModel(path);
 });
-byId("caption-model-light").addEventListener("click", () => action("caption.model", { path: "" }, captionModelError));
+byId("caption-model-light").addEventListener("click", () => saveCaptionModel(""));
 for (const button of captionSources) {
   const source = button.dataset.captionSource;
   button.addEventListener("click", () => {
