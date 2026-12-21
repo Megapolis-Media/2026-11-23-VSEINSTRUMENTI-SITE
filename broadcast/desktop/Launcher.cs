@@ -15,7 +15,7 @@ using Microsoft.Win32.SafeHandles;
 [assembly: AssemblyTitle("ВИ FM Студия")]
 [assembly: AssemblyDescription("Локальная панель и окна эфира ВИ FM")]
 [assembly: AssemblyProduct("ВИ FM Студия")]
-[assembly: AssemblyVersion("1.3.12.0")]
+[assembly: AssemblyVersion("1.3.13.0")]
 
 internal static class Program
 {
