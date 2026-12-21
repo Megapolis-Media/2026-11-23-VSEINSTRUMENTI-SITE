@@ -15,6 +15,8 @@ import threading
 import time
 import unicodedata
 import uuid
+import zipfile
+import zlib
 from contextlib import ExitStack
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,7 +36,9 @@ MAX_REQUEST = 11 * 1024 * 1024
 MAX_WORKBOOK = 5 * 1024 * 1024
 MAX_IMPORT_MANIFEST = 2 * 1024 * 1024
 MAX_IMPORT = 1024 * 1024 * 1024
+MAX_IMPORT_PHOTOS = 5000
 PHOTO_NAME = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp)")
+IMPORT_PHOTO_NAME = re.compile(r"(.+)\.(?:jpe?g|png|webp)", re.IGNORECASE)
 TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -132,12 +136,18 @@ def name_key(name):
     return block_key(" ".join(name.split()))
 
 
+def import_block_key(block):
+    normalized = block_key(block)
+    number = re.fullmatch(r"(?:блок\s+)?([0-9]+)(?:[.,]0+)?", normalized)
+    return f'блок {number[1].lstrip("0") or "0"}' if number else normalized
+
+
 def nominee_full_name(nominee):
     return f'{nominee["firstName"]} {nominee["lastName"]}'
 
 
 def import_photo_files(photos, *, allow_empty=False):
-    if not isinstance(photos, list) or len(photos) > 5000 or (not photos and not allow_empty):
+    if not isinstance(photos, list) or len(photos) > MAX_IMPORT_PHOTOS or (not photos and not allow_empty):
         raise ActionError("Выберите папку «ФОТО» с вложенными папками блоков.")
     files = []
     for photo in photos:
@@ -146,15 +156,41 @@ def import_photo_files(photos, *, allow_empty=False):
         path = field(photo.get("path"), "Путь к фотографии", 340, required=True)
         parts = path.split("/")
         size = photo.get("size")
-        filename = re.fullmatch(r"(.+)\.(?:jpe?g|png|webp)", parts[-1], re.IGNORECASE)
+        filename = IMPORT_PHOTO_NAME.fullmatch(parts[-1])
         if (len(parts) != 3 or any(part in ("", ".", "..") or "\\" in part for part in parts)
                 or not filename or type(size) is not int or size < 0):
             raise ActionError(f"Недопустимый файл «{path}».")
         stem = name_key(filename[1])
         if stem.isascii() and stem.isdecimal():
             stem = stem.lstrip("0") or "0"
-        files.append((path, size, (block_key(parts[1]), stem)))
+        block = field(parts[1], "Папка блока", 85, required=True)
+        files.append((path, size, (import_block_key(block), stem)))
     return files
+
+
+def zip_photo_files(archive):
+    entries = archive.infolist()
+    if len(entries) > 2 * MAX_IMPORT_PHOTOS:
+        raise ActionError("В ZIP слишком много файлов.")
+    members = []
+    for entry in entries:
+        parts = entry.filename.split("/")
+        if (entry.is_dir() or parts[0] == "__MACOSX" or parts[-1].startswith("._")
+                or not IMPORT_PHOTO_NAME.fullmatch(parts[-1])):
+            continue
+        if any(part in ("", ".", "..") or "\\" in part or ":" in part for part in parts):
+            raise ActionError(f'Некорректный путь к фото в ZIP «{entry.filename}».')
+        members.append((entry, parts))
+    if not members:
+        raise ActionError("В ZIP нет фотографий JPG, PNG или WebP.")
+    depths = {len(parts) for _, parts in members}
+    if depths != {2} and (depths != {3} or len({parts[0] for _, parts in members}) != 1):
+        raise ActionError("В ZIP разложите фото по папкам блоков, например Блок 1/Анна Волкова.jpg.")
+    if sum(entry.file_size for entry, _ in members) > MAX_IMPORT:
+        raise ActionError("Суммарный размер распакованных фото должен быть до 1 ГБ.")
+    files = import_photo_files([{"path": "/".join(("ФОТО", *parts[-2:])), "size": entry.file_size}
+                                for entry, parts in members])
+    return files, [entry for entry, _ in members]
 
 
 def import_rows(workbook):
@@ -167,7 +203,7 @@ def import_rows(workbook):
 
 
 def import_photo_key(nominee, photos):
-    block = block_key(nominee_block(nominee))
+    block = import_block_key(nominee_block(nominee))
     key = block, name_key(nominee_full_name(nominee))
     if key in photos:
         return key
@@ -211,7 +247,7 @@ def import_plan(workbook, files):
 
 
 def nominee_import_key(nominee):
-    return (block_key(nominee_block(nominee)), name_key(nominee["firstName"]), name_key(nominee["lastName"]))
+    return (import_block_key(nominee_block(nominee)), name_key(nominee["firstName"]), name_key(nominee["lastName"]))
 
 
 def match_import_catalog(rows, nominees):
@@ -283,6 +319,8 @@ class Studio:
             catalog = {}
         self.set_catalog([normalize_nominee(nominee) for nominee in catalog.get("nominees", [])])
         self.pending_photos = {(block, stem): url for block, stem, url in catalog.get("pendingPhotos", [])}
+        photo_blocks = catalog.get("photoBlocks")
+        self.photo_blocks = photo_blocks if isinstance(photo_blocks, dict) else {}
         self.preferred_device = catalog.get("device", "")
         background = catalog.get("digitBackground")
         if not isinstance(background, dict):
@@ -324,7 +362,7 @@ class Studio:
         self.closed = False
 
     def persist(self, nominees, device, *, caption_variant=None, caption_model=None, pending_photos=None,
-                digit_background=None):
+                digit_background=None, photo_blocks=None):
         if caption_variant is None:
             caption_variant = self.caption["variant"]
         if caption_model is None:
@@ -333,10 +371,13 @@ class Studio:
             pending_photos = self.pending_photos
         if digit_background is None:
             digit_background = self.digit_background
+        if photo_blocks is None:
+            photo_blocks = self.photo_blocks
         data = json.dumps({"nominees": nominees, "device": device, "captionVariant": caption_variant,
                            "captionModel": caption_model,
                            "digitBackground": dict(digit_background, scaleVersion=DIGIT_BACKGROUND_SCALE_VERSION),
-                           "pendingPhotos": [(*key, url) for key, url in pending_photos.items()]},
+                           "pendingPhotos": [(*key, url) for key, url in pending_photos.items()],
+                           "photoBlocks": photo_blocks},
                           ensure_ascii=False, indent=2).encode("utf-8")
         try:
             atomic_write(self.catalog_path, data)
@@ -471,10 +512,10 @@ class Studio:
 
     def imported_records(self, rows):
         existing, replaced_ids = match_import_catalog(rows, self.nominees)
-        block_labels = {}
+        block_labels = self.photo_blocks.copy()
         for item in self.nominees:
             block = nominee_block(item)
-            block_labels.setdefault(block_key(block), block)
+            block_labels.setdefault(import_block_key(block), block)
         records = []
         for row, previous in zip(rows, existing, strict=True):
             block = row["block"]
@@ -483,7 +524,7 @@ class Studio:
                 "id": previous["id"] if previous else uuid.uuid4().hex,
                 "name": nominee_full_name(row),
                 "firstName": row["firstName"], "lastName": row["lastName"],
-                "block": block_labels.setdefault(block_key(block), block), "category": row["category"],
+                "block": block_labels.setdefault(import_block_key(block), block), "category": row["category"],
                 "role": row["role"] or (previous.get("role", "") if previous else ""),
                 "photo": previous["photo"] if previous else "",
             }
@@ -492,14 +533,22 @@ class Studio:
             records.append(record)
         return records, replaced_ids
 
-    def import_nominees(self, rows, photos):
+    def import_nominees(self, rows, photos, folder_labels=None):
         with self.condition:
             if self.closed:
                 raise ActionError("Студия завершает работу.", HTTPStatus.SERVICE_UNAVAILABLE)
             records, replaced_ids = self.imported_records(rows) if rows else (self.nominees, set())
             uploaded = {key: f"/media/{file.name}" for key, file in photos.items()}
-            pending = {**self.pending_photos, **uploaded}
-            replaced = [self.pending_photos[key] for key in uploaded if key in self.pending_photos]
+            photo_blocks = {**self.photo_blocks, **(folder_labels or {})}
+            pending = {}
+            replaced = []
+            for (block, stem), url in self.pending_photos.items():
+                key = import_block_key(block), stem
+                if key in pending:
+                    replaced.append(pending[key])
+                pending[key] = url
+            replaced.extend(pending[key] for key in uploaded if key in pending)
+            pending.update(uploaded)
             used = set()
             matched = []
             for record in records:
@@ -519,13 +568,20 @@ class Studio:
             updated = matched
             if rows:
                 updated = [item for item in self.nominees if item["id"] not in replaced_ids] + matched
+            if folder_labels:
+                # The photo folders name the whole block, including cards still waiting for a photo.
+                for index, item in enumerate(updated):
+                    block = nominee_block(item)
+                    label = folder_labels.get(import_block_key(block), block)
+                    if label != block:
+                        updated[index] = {**item, "block": label}
             inserted = []
             try:
                 for photo in photos.values():
                     target = self.media / photo.name
                     photo.replace(target)
                     inserted.append(target)
-                self.persist(updated, self.preferred_device, pending_photos=pending)
+                self.persist(updated, self.preferred_device, pending_photos=pending, photo_blocks=photo_blocks)
             except (ActionError, OSError) as exc:
                 for target in inserted:
                     self.clean_photo(f"/media/{target.name}")
@@ -533,7 +589,13 @@ class Studio:
                     raise
                 raise ActionError("Не удалось сохранить фотографии.", HTTPStatus.INTERNAL_SERVER_ERROR) from exc
             self.pending_photos = pending
+            self.photo_blocks = photo_blocks
             self.set_catalog(updated)
+            if self.nomination and folder_labels:
+                previous = self.nomination["block"]
+                label = folder_labels.get(import_block_key(previous), previous)
+                if label != previous and label in self.nomination_pages:
+                    self.nomination = {**self.nomination, "block": label, "pageCount": len(self.nomination_pages[label])}
             for photo in replaced:
                 self.clean_photo(photo)
             self.changed()
@@ -542,6 +604,11 @@ class Studio:
                     "missingPhotos": sum(not record["photo"] for record in matched) if rows else 0}
 
     def show_nomination(self, block, page, *, after_delete=False):
+        if block not in self.nomination_pages:
+            key = import_block_key(block)
+            aliases = [label for label in self.nomination_pages if import_block_key(label) == key]
+            if len(aliases) == 1:
+                block = aliases[0]
         pages = self.nomination_pages.get(block, [])
         page_count = len(pages)
         if after_delete:
@@ -1007,12 +1074,14 @@ class Request(BaseHTTPRequestHandler):
         if not isinstance(manifest, dict):
             raise ActionError("Некорректный список файлов.")
         workbook_size = manifest.get("workbookSize")
+        archive_size = manifest.get("archiveSize", 0)
         files = import_photo_files(manifest.get("photos"), allow_empty=True)
         if (type(workbook_size) is not int or not 0 <= workbook_size <= MAX_WORKBOOK or
-                4 + manifest_size + workbook_size + sum(size for _, size, _ in files) != length):
+                type(archive_size) is not int or archive_size < 0 or (archive_size and files) or
+                4 + manifest_size + workbook_size + archive_size + sum(size for _, size, _ in files) != length):
             raise ActionError("Размер файлов не совпадает с заявленным.")
-        if not workbook_size and not files:
-            raise ActionError("Выберите таблицу Excel или папку «ФОТО».")
+        if not workbook_size and not files and not archive_size:
+            raise ActionError("Выберите таблицу Excel, ZIP с фото или папку «ФОТО».")
         workbook = self.read_import_bytes(workbook_size)
         if workbook and files:
             rows, matches = import_plan(workbook, files)
@@ -1021,38 +1090,62 @@ class Request(BaseHTTPRequestHandler):
         else:
             rows = import_rows(workbook) if workbook else []
 
+        studio = self.server.studio
+        if not files and not archive_size:
+            return studio.import_nominees(rows, {})
+        try:
+            with tempfile.TemporaryDirectory(prefix="import-", dir=studio.catalog_path.parent) as directory:
+                if archive_size:
+                    return self.receive_photo_archive(studio, rows, archive_size, Path(directory))
+                images = (self.read_import_bytes(size) for _, size, _ in files)
+                return self.store_import_photos(studio, rows, files, images, Path(directory))
+        except OSError as exc:
+            raise ActionError("Не удалось записать файлы импорта.", HTTPStatus.INTERNAL_SERVER_ERROR) from exc
+
+    def receive_photo_archive(self, studio, rows, size, directory):
+        with tempfile.TemporaryFile(dir=directory) as source:
+            while size:
+                chunk = self.read_import_bytes(min(size, 1024 * 1024))
+                source.write(chunk)
+                size -= len(chunk)
+            source.seek(0)
+            try:
+                with zipfile.ZipFile(source) as archive:
+                    files, members = zip_photo_files(archive)
+                    images = (archive.read(member) for member in members)
+                    return self.store_import_photos(studio, rows, files, images, directory, use_folder_labels=True)
+            except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, zlib.error, EOFError) as exc:
+                raise ActionError("Не удалось распаковать ZIP. Проверьте архив и убедитесь, что у него нет пароля.") from exc
+
+    def store_import_photos(self, studio, rows, files, images, directory, *, use_folder_labels=False):
         keys = set()
+        labels = {}
         for path, size, key in files:
             if not 0 < size <= MAX_PHOTO:
                 raise ActionError(f'«{path}» · размер фото должен быть от 1 байта до 8 МБ.')
             if key in keys:
                 raise ActionError(f'«{path}» · в блоке есть несколько файлов с одним именем или ID фото.')
             keys.add(key)
-
-        studio = self.server.studio
-        if not files:
-            return studio.import_nominees(rows, {})
-        try:
-            with tempfile.TemporaryDirectory(prefix="import-", dir=studio.catalog_path.parent) as directory:
-                staged = {}
-                first_error = ""
-                for path, size, key in files:
-                    data = self.read_import_bytes(size)
-                    if first_error:
-                        continue
-                    try:
-                        extension = photo_extension(data)
-                    except ActionError:
-                        first_error = f"Не удалось прочитать фото «{path}». Подойдут JPG, PNG или WebP."
-                        continue
-                    target = Path(directory) / f"{uuid.uuid4().hex}.{extension}"
-                    target.write_bytes(data)
-                    staged[key] = target
-                if first_error:
-                    raise ActionError(first_error)
-                return studio.import_nominees(rows, staged)
-        except OSError as exc:
-            raise ActionError("Не удалось записать файлы импорта.", HTTPStatus.INTERNAL_SERVER_ERROR) from exc
+            if use_folder_labels:
+                label = path.split("/")[1].strip()
+                if labels.setdefault(key[0], label) != label:
+                    raise ActionError(f'Для блока «{label}» найдены папки с разными именами. Объедините их в одну.')
+        staged = {}
+        first_error = ""
+        for (path, _, key), data in zip(files, images, strict=True):
+            if first_error:
+                continue
+            try:
+                extension = photo_extension(data)
+            except ActionError:
+                first_error = f"Не удалось прочитать фото «{path}». Подойдут JPG, PNG или WebP."
+                continue
+            target = directory / f"{uuid.uuid4().hex}.{extension}"
+            target.write_bytes(data)
+            staged[key] = target
+        if first_error:
+            raise ActionError(first_error)
+        return studio.import_nominees(rows, staged, labels)
 
     def events(self):
         self.close_connection = True

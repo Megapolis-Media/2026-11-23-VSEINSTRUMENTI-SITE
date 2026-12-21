@@ -16,6 +16,7 @@ const fileInput = byId("nominee-photo");
 const importDialog = byId("nominee-import-dialog");
 const importForm = byId("nominee-import-form");
 const workbookInput = byId("nominee-workbook");
+const photoArchive = byId("nominee-photo-archive");
 const photoFolder = byId("nominee-photo-folder");
 const importStatus = byId("nominee-import-status");
 const digitButtons = [...document.querySelectorAll("[data-digit]")];
@@ -575,8 +576,9 @@ form.addEventListener("submit", async (event) => {
 
 function drawImportForm() {
   const hasWorkbook = workbookInput.files.length > 0;
-  const hasPhotos = photoFolder.files.length > 0;
+  const hasPhotos = photoArchive.files.length > 0 || photoFolder.files.length > 0;
   workbookInput.disabled = importBusy;
+  photoArchive.disabled = importBusy;
   photoFolder.disabled = importBusy;
   byId("close-nominee-import").disabled = importBusy;
   byId("import-nominee-workbook").disabled = importBusy || !hasWorkbook;
@@ -599,7 +601,9 @@ byId("close-nominee-import").addEventListener("click", () => importDialog.close(
 importDialog.addEventListener("cancel", event => {
   if (importBusy) event.preventDefault();
 });
-importForm.addEventListener("change", () => {
+importForm.addEventListener("change", ({ target }) => {
+  if (target === photoArchive && photoArchive.files.length) photoFolder.value = "";
+  if (target === photoFolder && photoFolder.files.length) photoArchive.value = "";
   showImportStatus("");
   drawImportForm();
 });
@@ -610,15 +614,20 @@ importForm.addEventListener("submit", async event => {
   const useWorkbook = mode !== "photos";
   const usePhotos = mode !== "workbook";
   const workbook = useWorkbook ? workbookInput.files[0] : null;
-  const folderFiles = usePhotos ? [...photoFolder.files] : [];
+  const archive = usePhotos ? photoArchive.files[0] : null;
+  const folderFiles = usePhotos && !archive ? [...photoFolder.files] : [];
   const images = folderFiles.filter(file =>
     /^[^/]+\/[^/]+\/[^/]+\.(?:jpe?g|png|webp)$/i.test(file.webkitRelativePath));
   if (useWorkbook && (!workbook || !/\.xlsx$/i.test(workbook.name) || !workbook.size || workbook.size > 5 * 1024 * 1024)) {
     showImportStatus("Выберите Excel-файл .xlsx размером до 5 МБ.", true);
     return;
   }
-  if (usePhotos && !images.length) {
-    showImportStatus("Выберите папку «ФОТО» с вложенными папками блоков.", true);
+  if (archive && (!archive.size || archive.size >= 1024 * 1024 * 1024)) {
+    showImportStatus("Выберите ZIP с фотографиями размером до 1 ГБ.", true);
+    return;
+  }
+  if (usePhotos && !images.length && !archive) {
+    showImportStatus("Выберите ZIP с фото или папку «ФОТО» с вложенными папками блоков.", true);
     return;
   }
   const describe = ({ webkitRelativePath, size }) => ({ path: webkitRelativePath, size });
@@ -626,7 +635,7 @@ importForm.addEventListener("submit", async event => {
   drawImportForm();
   try {
     let photos = images;
-    if (mode === "both") {
+    if (mode === "both" && !archive) {
       showImportStatus("Проверяем Excel и имена фотографий…");
       const plan = await request("/api/action", {
         action: "nominee.import.plan",
@@ -636,20 +645,27 @@ importForm.addEventListener("submit", async event => {
       photos = plan.matches.map(index => images[index]);
     }
     const manifest = new TextEncoder().encode(JSON.stringify({
-      workbookSize: workbook?.size ?? 0, photos: photos.map(describe),
+      workbookSize: workbook?.size ?? 0, archiveSize: archive?.size ?? 0, photos: photos.map(describe),
     }));
     const length = new Uint8Array(4);
     new DataView(length.buffer).setUint32(0, manifest.length);
-    showImportStatus(usePhotos ? `Загружаем фотографии · ${photos.length}` : "Импортируем таблицу…");
-    const body = new Blob([length, manifest, ...(workbook ? [workbook] : []), ...photos], { type: "application/octet-stream" });
+    showImportStatus(archive ? "Загружаем ZIP с фотографиями…" :
+      usePhotos ? `Загружаем фотографии · ${photos.length}` : "Импортируем таблицу…");
+    const body = new Blob([length, manifest, ...(workbook ? [workbook] : []), ...(archive ? [archive] : photos)],
+      { type: "application/octet-stream" });
     const response = await readResponse(await fetch("/api/nominees/import", { method: "POST", body }));
     receive(response.state);
     if (useWorkbook) workbookInput.value = "";
-    if (usePhotos) photoFolder.value = "";
+    if (usePhotos) {
+      photoArchive.value = "";
+      photoFolder.value = "";
+    }
     if (mode === "photos") {
       showImportStatus(`Загружено фото · ${response.uploadedPhotos}\nПривязано к карточкам · ${response.linkedPhotos}\nОжидают карточек · ${response.pendingPhotos}`);
     } else if (mode === "workbook") {
       showImportStatus(`Обработано карточек · ${response.imported}\nБез фото · ${response.missingPhotos}`);
+    } else if (archive) {
+      showImportStatus(`Обработано карточек · ${response.imported}\nПривязано фото · ${response.linkedPhotos}\nБез фото · ${response.missingPhotos}`);
     } else {
       showImportStatus(`Импорт завершён. Карточек обработано: ${response.imported}.`);
     }
