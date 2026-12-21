@@ -106,7 +106,7 @@
         </footer>
       </section>
 
-      <section class="control-card" aria-labelledby="nominee-heading">
+      <section class="control-card nomination-control-card" aria-labelledby="nominee-heading">
         <header class="card-header">
           <div class="card-heading"><span class="card-icon"><svg><use href="#award"/></svg></span><h3 id="nominee-heading">Номинации</h3></div>
           <a class="square" href="/display/nominees" target="_blank" rel="noopener" aria-label="Открыть экран номинаций" title="Открыть экран номинаций"><svg><use href="#arrow"/></svg></a>
@@ -114,11 +114,15 @@
         <div class="card-content nominee-controls">
           <label for="nomination-select">Блок</label>
           <select id="nomination-select" disabled><option value="">Блоков пока нет</option></select>
-          <div class="nomination-navigation" role="group" aria-label="Страницы блока" id="nomination-navigation" hidden>
+          <div class="nomination-navigation" role="group" aria-label="Страницы и блоки" id="nomination-navigation" hidden>
             <button type="button" class="square" id="nomination-previous" aria-label="Предыдущая страница" title="Предыдущая страница" disabled><svg aria-hidden="true"><use href="#previous"/></svg></button>
-            <p id="nomination-page" role="status">Страница 1 из 1</p>
+            <p id="nomination-page" role="status">Блок не выбран</p>
             <button type="button" class="square" id="nomination-next" aria-label="Следующая страница" title="Следующая страница" disabled><svg aria-hidden="true"><use href="#next"/></svg></button>
           </div>
+          <p class="nomination-up-next" id="nomination-up-next" hidden>
+            <span id="nomination-up-next-label">Следующий блок</span>
+            <strong id="nomination-up-next-name"></strong>
+          </p>
           <p class="status-text nominee-status" id="nominee-status" role="status">В эфире · пусто</p>
           <label for="nominee-select">Участники</label>
           <div class="input-row">
@@ -131,7 +135,7 @@
           </div>
         </div>
         <footer class="card-actions">
-          <button type="button" class="button primary grow" id="show-nominee" disabled>Показать блок</button>
+          <button type="button" class="button primary grow" id="show-nominee" disabled>Показать номинации</button>
           <button type="button" class="button secondary" id="hide-nominee" disabled>Скрыть</button>
         </footer>
       </section>

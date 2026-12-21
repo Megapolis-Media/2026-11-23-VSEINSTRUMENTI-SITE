@@ -506,6 +506,7 @@ class Studio:
                 self.clean_photo(nominee["photo"])
             raise
         self.set_catalog(updated)
+        self.refresh_nomination()
         if existing and existing["photo"] != nominee["photo"]:
             self.clean_photo(existing["photo"])
         return nominee["id"]
@@ -591,11 +592,7 @@ class Studio:
             self.pending_photos = pending
             self.photo_blocks = photo_blocks
             self.set_catalog(updated)
-            if self.nomination and folder_labels:
-                previous = self.nomination["block"]
-                label = folder_labels.get(import_block_key(previous), previous)
-                if label != previous and label in self.nomination_pages:
-                    self.nomination = {**self.nomination, "block": label, "pageCount": len(self.nomination_pages[label])}
+            self.refresh_nomination()
             for photo in replaced:
                 self.clean_photo(photo)
             self.changed()
@@ -603,7 +600,7 @@ class Studio:
                     "linkedPhotos": len(used), "pendingPhotos": len(uploaded.keys() - used),
                     "missingPhotos": sum(not record["photo"] for record in matched) if rows else 0}
 
-    def show_nomination(self, block, page, *, after_delete=False):
+    def show_nomination(self, block, page, *, refresh=False):
         if block not in self.nomination_pages:
             key = import_block_key(block)
             aliases = [label for label in self.nomination_pages if import_block_key(label) == key]
@@ -611,7 +608,7 @@ class Studio:
                 block = aliases[0]
         pages = self.nomination_pages.get(block, [])
         page_count = len(pages)
-        if after_delete:
+        if refresh:
             if not page_count:
                 self.hide_nomination()
                 return
@@ -629,8 +626,14 @@ class Studio:
         self.set_nomination(dict(block=block, category=category, page=page, pageCount=page_count,
                                  nominees=visible_nominees))
 
+    def refresh_nomination(self):
+        if self.nomination:
+            self.show_nomination(self.nomination["block"], self.nomination["page"], refresh=True)
+
     def set_nomination(self, nomination):
         previous = self.nomination
+        if previous == nomination:
+            return
         self.nomination = nomination
         if previous:
             for nominee in previous["nominees"]:
@@ -644,10 +647,7 @@ class Studio:
         updated = [item for item in self.nominees if item is not nominee]
         self.persist(updated, self.preferred_device)
         self.set_catalog(updated)
-        live = self.nomination
-        if live and (live["block"] == nominee_block(nominee) or
-                     any(item["id"] == id_ for item in live["nominees"])):
-            self.show_nomination(live["block"], live["page"], after_delete=True)
+        self.refresh_nomination()
         self.clean_photo(nominee["photo"])
 
     def available_device(self, device):

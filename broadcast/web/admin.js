@@ -53,7 +53,9 @@ let removePhoto = false;
 let catalogSignature = "";
 let nomineeOptionsSignature = "";
 let nominations = new Map();
-let plannedPage = 1;
+let blockOrder = [];
+let selectedBlock = "";
+let selectedPage = 1;
 let previewSignature = "";
 let audioSignature = "";
 let lastModelPath;
@@ -104,43 +106,57 @@ function updateNominations() {
   const signature = JSON.stringify(nominees.map(nominee => [nominee.id, nomineeName(nominee), nominee.category, nomineeBlock(nominee)]));
   if (catalogSignature === signature) return;
   catalogSignature = signature;
-  const selected = nominationSelect.value;
   nominations = new Map();
   for (const nominee of nominees) {
     const block = nomineeBlock(nominee);
     if (!nominations.has(block)) nominations.set(block, []);
     nominations.get(block).push(nominee);
   }
-  const blocks = [...nominations.keys()];
-  nominationSelect.replaceChildren(...(blocks.length
-    ? blocks.map(name => new Option(name, name))
-    : [new Option("Блоков пока нет", "")]));
+  blockOrder = [...nominations.keys()];
+  const placeholder = new Option(blockOrder.length ? "Выберите блок" : "Блоков пока нет", "");
+  placeholder.disabled = true;
+  nominationSelect.replaceChildren(placeholder, ...blockOrder.map(name => new Option(name, name)));
   const categories = [...new Set(nominees.map(({ category }) => category))];
-  byId("nomination-blocks").replaceChildren(...blocks.map(name => new Option(name, name)));
+  byId("nomination-blocks").replaceChildren(...blockOrder.map(name => new Option(name, name)));
   byId("nomination-categories").replaceChildren(...categories.map(name => new Option(name, name)));
-  if (nominations.has(selected)) {
-    nominationSelect.value = selected;
-  } else {
-    const active = state?.nomination?.block;
-    if (nominations.has(active)) nominationSelect.value = active;
-    plannedPage = 1;
-  }
 }
 
 function nominationControls() {
-  const block = nominationSelect.value;
-  const nominees = nominations.get(block) ?? [];
   const live = state?.nomination;
-  const onAir = live?.block === block;
-  const pageCount = nominees.length ? state.nominationBlocks[block] : 0;
-  const page = Math.min(onAir ? live.page : plannedPage, pageCount || 1);
-  return { block, nominees, live, onAir, pageCount, page };
+  const block = live?.block && nominations.has(live.block) ? live.block : selectedBlock;
+  const pageCount = state?.nominationBlocks[block] ?? 0;
+  const page = pageCount ? Math.min(live?.block === block ? live.page : selectedPage, pageCount) : 0;
+  return { block: pageCount ? block : "", live, pageCount, page };
+}
+
+function adjacentNomination({ block, page, pageCount }, offset) {
+  const nextPage = page + offset;
+  if (block && nextPage >= 1 && nextPage <= pageCount) return { block, page: nextPage };
+  if (!block && offset < 0) return null;
+  const nextBlock = blockOrder[blockOrder.indexOf(block) + offset];
+  if (!nextBlock) return null;
+  return { block: nextBlock, page: offset > 0 ? 1 : state.nominationBlocks[nextBlock] };
+}
+
+function blockDescription(block) {
+  const numbered = /^(?:блок\s+)?(\d+)(?:[.,]0+)?$/i.exec(block);
+  if (numbered) {
+    const category = nominations.get(block)[0].category;
+    const label = `Блок ${numbered[1].replace(/^0+(?=\d)/, "")}`;
+    return category === block || category === label ? label : `${label} · ${category}`;
+  }
+  if (/^блок\s+\d+\b/i.test(block)) return block;
+  return `Блок ${blockOrder.indexOf(block) + 1} · ${block}`;
 }
 
 function drawNominees() {
   updateNominations();
-  const { nominees, live, onAir, pageCount, page } = nominationControls();
-  plannedPage = page;
+  const position = nominationControls();
+  const { block, live, pageCount, page } = position;
+  selectedBlock = block;
+  selectedPage = page || 1;
+  nominationSelect.value = block;
+  const nominees = nominations.get(block) ?? [];
   const signature = JSON.stringify(nominees.map(nominee => [nominee.id, nomineeName(nominee)]));
   if (nomineeOptionsSignature !== signature) {
     const previous = nomineeSelect.value;
@@ -154,13 +170,25 @@ function drawNominees() {
   const status = byId("nominee-status");
   setText(status, live ? `В эфире · ${live.category}${marker}` : "В эфире · пусто");
   status.dataset.live = Boolean(live);
-  byId("nomination-navigation").hidden = Math.max(pageCount, onAir ? live.pageCount : 0) <= 1;
-  setText(byId("nomination-page"), `Страница ${page} из ${pageCount || 1}`);
-  byId("nomination-previous").disabled = locked || page <= 1;
-  byId("nomination-next").disabled = locked || page >= pageCount;
+  byId("nomination-navigation").hidden = !blockOrder.length;
+  setText(byId("nomination-page"), pageCount ? `Страница ${page} из ${pageCount}` : "Блок не выбран");
+  for (const [direction, offset, pageLabel] of [["previous", -1, "Предыдущая страница"], ["next", 1, "Следующая страница"]]) {
+    const button = byId(`nomination-${direction}`);
+    const target = adjacentNomination(position, offset);
+    const blockLabel = !block ? "Показать первый блок" : offset < 0 ? "Предыдущий блок" : "Следующий блок";
+    const label = target && target.block !== block ? `${blockLabel} · ${blockDescription(target.block)}` : pageLabel;
+    button.disabled = !connected;
+    button.setAttribute("aria-disabled", String(locked || !target));
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
+  const nextBlock = blockOrder[blockOrder.indexOf(block) + 1];
+  byId("nomination-up-next").hidden = !blockOrder.length;
+  setText(byId("nomination-up-next-label"), block ? "Следующий блок" : "Первый блок");
+  setText(byId("nomination-up-next-name"), nextBlock ? blockDescription(nextBlock) : "Нет следующего блока");
   byId("edit-nominee").hidden = !nominees.length;
   byId("edit-nominee").disabled = locked || !nominees.length;
-  byId("show-nominee").disabled = locked || !nominees.length;
+  byId("show-nominee").disabled = locked || Boolean(live) || !blockOrder.length;
   byId("hide-nominee").disabled = locked || !live;
   byId("add-nominee").disabled = locked;
   byId("import-nominees").disabled = locked;
@@ -169,15 +197,9 @@ function drawNominees() {
 }
 
 function turnNominationPage(offset) {
-  const { block, page, pageCount, onAir } = nominationControls();
-  const next = page + offset;
-  if (next < 1 || next > pageCount) return;
-  if (onAir) {
-    action("nominee.show", { block, page: next });
-  } else {
-    plannedPage = next;
-    drawNominees();
-  }
+  if (!connected || pending) return;
+  const target = adjacentNomination(nominationControls(), offset);
+  if (target) action("nominee.show", target);
 }
 
 function drawAudio() {
@@ -483,8 +505,8 @@ for (const button of captionVariants) {
   });
 }
 nominationSelect.addEventListener("change", () => {
-  plannedPage = 1;
-  drawNominees();
+  const block = nominationSelect.value;
+  if (block) action("nominee.show", { block, page: 1 });
 });
 byId("add-nominee").addEventListener("click", () => openEditor());
 byId("edit-nominee").addEventListener("click", () => openEditor(selectedNominee()));
@@ -492,7 +514,7 @@ byId("nomination-previous").addEventListener("click", () => turnNominationPage(-
 byId("nomination-next").addEventListener("click", () => turnNominationPage(1));
 byId("show-nominee").addEventListener("click", () => {
   const { block, page } = nominationControls();
-  action("nominee.show", { block, page });
+  action("nominee.show", { block: block || blockOrder[0], page: page || 1 });
 });
 byId("hide-nominee").addEventListener("click", () => action("nominee.hide"));
 for (const button of digitButtons) {
@@ -559,12 +581,12 @@ form.addEventListener("submit", async (event) => {
     const result = await action("nominee.save", payload, byId("form-error"));
     if (result) {
       const saved = state.nominees.find(({ id }) => id === result.savedId);
-      if (saved && nominationSelect.value !== nomineeBlock(saved)) {
-        nominationSelect.value = nomineeBlock(saved);
-        plannedPage = 1;
+      if (saved && !state.nomination && selectedBlock !== nomineeBlock(saved)) {
+        selectedBlock = nomineeBlock(saved);
+        selectedPage = 1;
         drawNominees();
       }
-      nomineeSelect.value = result.savedId;
+      if (saved && selectedBlock === nomineeBlock(saved)) nomineeSelect.value = result.savedId;
       dialog.close();
     }
   } catch (error) {

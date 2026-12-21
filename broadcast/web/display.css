@@ -304,12 +304,13 @@ body.caption-demo-page { overflow: auto; background: radial-gradient(ellipse at 
   flex-direction: column;
   gap: .24em;
   padding-inline: .2em;
+  padding-block-end: .12em;
   font-size: 1em;
   font-size: min(1em, 6.1cqh);
   overflow-wrap: anywhere;
 }
 
-.nominee__name, .nominee__role {
+.nominee__role {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
@@ -322,13 +323,13 @@ body.caption-demo-page { overflow: auto; background: radial-gradient(ellipse at 
   font-size: 1em;
   font-weight: 800;
   letter-spacing: -.024em;
-  line-height: 1.05;
+  line-height: 1.2;
 }
 
 .nominee__role {
   color: #d7e8f6;
   font-size: .73em;
-  line-height: 1.18;
+  line-height: 1.25;
 }
 
 @keyframes nomination-in {

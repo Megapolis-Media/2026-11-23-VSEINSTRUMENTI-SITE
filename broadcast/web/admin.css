@@ -80,9 +80,14 @@ select { width: 100%; padding-inline-end: 25px; text-overflow: ellipsis; font-si
 .audio-status, .digit-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .audio-status { margin-top: 6px; min-height: 37px; }
 .nominee-status { margin-block: 9px 13px; overflow-wrap: anywhere; }
+.nomination-control-card { align-self: start; }
 .nominee-tools { display: flex; flex-wrap: wrap; column-gap: 12px; }
 .nomination-navigation { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 7px; margin-top: 7px; }
 .nomination-navigation p { text-align: center; color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
+.nomination-navigation .square[aria-disabled="true"] { opacity: .48; cursor: default; }
+.nomination-up-next { display: grid; gap: 3px; margin-top: 9px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--input); overflow-wrap: anywhere; }
+.nomination-up-next span { color: var(--muted); font-size: 12px; }
+.nomination-up-next strong { color: var(--text); font-size: 13px; line-height: 1.35; }
 .status-text { font-size: 13px; line-height: 1.3; color: #bbccdc; }
 .status-text[data-live="true"] { color: var(--green); font-weight: 650; }
 .status-text[data-error="true"] { color: #ff9a9f; }
