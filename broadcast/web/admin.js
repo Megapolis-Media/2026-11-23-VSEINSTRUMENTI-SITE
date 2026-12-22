@@ -5,7 +5,9 @@ const audioInput = byId("audio-input");
 const refreshDevices = byId("refresh-devices");
 const capture = byId("capture");
 const captionVariants = [...byId("caption-variants").querySelectorAll("[data-caption-variant]")];
-const captionDemo = byId("caption-demo");
+const captionSources = [...byId("caption-sources").querySelectorAll("[data-caption-source]")];
+const captionModelPath = byId("caption-model-path");
+const captionModelError = byId("caption-model-error");
 const nominationSelect = byId("nomination-select");
 const nomineeSelect = byId("nominee-select");
 const dialog = byId("nominee-dialog");
@@ -14,6 +16,7 @@ const fileInput = byId("nominee-photo");
 const importDialog = byId("nominee-import-dialog");
 const importForm = byId("nominee-import-form");
 const workbookInput = byId("nominee-workbook");
+const photoArchive = byId("nominee-photo-archive");
 const photoFolder = byId("nominee-photo-folder");
 const importStatus = byId("nominee-import-status");
 const digitButtons = [...document.querySelectorAll("[data-digit]")];
@@ -27,11 +30,19 @@ const captureLabels = {
   stopping: "Останавливаем захват…",
   error: "Ошибка аудиовхода",
 };
+const testLabels = {
+  idle: "Тестовый поток остановлен",
+  starting: "Запускаем тестовый поток…",
+  listening: "Идёт тестовый поток",
+  stopping: "Останавливаем поток…",
+  error: "Ошибка тестового потока",
+};
 
 let state;
 let connected = false;
 let pending = false;
 let deviceBusy = false;
+let modelBusy = false;
 let deviceError = "";
 let editorBusy = false;
 let importBusy = false;
@@ -42,9 +53,12 @@ let removePhoto = false;
 let catalogSignature = "";
 let nomineeOptionsSignature = "";
 let nominations = new Map();
-let plannedPage = 1;
+let blockOrder = [];
+let selectedBlock = "";
+let selectedPage = 1;
 let previewSignature = "";
 let audioSignature = "";
+let lastModelPath;
 let digitsSignature = "";
 let lastDeviceChoice = "";
 
@@ -66,8 +80,9 @@ function publishPreview(frame) {
 
 function updatePreview() {
   if (!state) return;
-  const { visible, status, sequence, text, partial, variant } = state.caption;
-  const key = JSON.stringify([visible, status, sequence, text, partial, variant, state.nomination, state.digits, state.round]);
+  const { visible, status, sequence, text, partial, variant, source, stream } = state.caption;
+  const key = JSON.stringify([visible, status, sequence, text, partial, variant, source, stream,
+    state.nomination, state.digits, state.round]);
   if (key !== previewSignature) {
     previewSignature = key;
     for (const frame of previews) publishPreview(frame);
@@ -91,43 +106,57 @@ function updateNominations() {
   const signature = JSON.stringify(nominees.map(nominee => [nominee.id, nomineeName(nominee), nominee.category, nomineeBlock(nominee)]));
   if (catalogSignature === signature) return;
   catalogSignature = signature;
-  const selected = nominationSelect.value;
   nominations = new Map();
   for (const nominee of nominees) {
     const block = nomineeBlock(nominee);
     if (!nominations.has(block)) nominations.set(block, []);
     nominations.get(block).push(nominee);
   }
-  const blocks = [...nominations.keys()];
-  nominationSelect.replaceChildren(...(blocks.length
-    ? blocks.map(name => new Option(name, name))
-    : [new Option("Блоков пока нет", "")]));
+  blockOrder = [...nominations.keys()];
+  const placeholder = new Option(blockOrder.length ? "Выберите блок" : "Блоков пока нет", "");
+  placeholder.disabled = true;
+  nominationSelect.replaceChildren(placeholder, ...blockOrder.map(name => new Option(name, name)));
   const categories = [...new Set(nominees.map(({ category }) => category))];
-  byId("nomination-blocks").replaceChildren(...blocks.map(name => new Option(name, name)));
+  byId("nomination-blocks").replaceChildren(...blockOrder.map(name => new Option(name, name)));
   byId("nomination-categories").replaceChildren(...categories.map(name => new Option(name, name)));
-  if (nominations.has(selected)) {
-    nominationSelect.value = selected;
-  } else {
-    const active = state?.nomination?.block;
-    if (nominations.has(active)) nominationSelect.value = active;
-    plannedPage = 1;
-  }
 }
 
 function nominationControls() {
-  const block = nominationSelect.value;
-  const nominees = nominations.get(block) ?? [];
   const live = state?.nomination;
-  const onAir = live?.block === block;
-  const pageCount = nominees.length ? state.nominationBlocks[block] : 0;
-  const page = Math.min(onAir ? live.page : plannedPage, pageCount || 1);
-  return { block, nominees, live, onAir, pageCount, page };
+  const block = live?.block && nominations.has(live.block) ? live.block : selectedBlock;
+  const pageCount = state?.nominationBlocks[block] ?? 0;
+  const page = pageCount ? Math.min(live?.block === block ? live.page : selectedPage, pageCount) : 0;
+  return { block: pageCount ? block : "", live, pageCount, page };
+}
+
+function adjacentNomination({ block, page, pageCount }, offset) {
+  const nextPage = page + offset;
+  if (block && nextPage >= 1 && nextPage <= pageCount) return { block, page: nextPage };
+  if (!block && offset < 0) return null;
+  const nextBlock = blockOrder[blockOrder.indexOf(block) + offset];
+  if (!nextBlock) return null;
+  return { block: nextBlock, page: offset > 0 ? 1 : state.nominationBlocks[nextBlock] };
+}
+
+function blockDescription(block) {
+  const numbered = /^(?:блок\s+)?(\d+)(?:[.,]0+)?$/i.exec(block);
+  if (numbered) {
+    const category = nominations.get(block)[0].category;
+    const label = `Блок ${numbered[1].replace(/^0+(?=\d)/, "")}`;
+    return category === block || category === label ? label : `${label} · ${category}`;
+  }
+  if (/^блок\s+\d+\b/i.test(block)) return block;
+  return `Блок ${blockOrder.indexOf(block) + 1} · ${block}`;
 }
 
 function drawNominees() {
   updateNominations();
-  const { nominees, live, onAir, pageCount, page } = nominationControls();
-  plannedPage = page;
+  const position = nominationControls();
+  const { block, live, pageCount, page } = position;
+  selectedBlock = block;
+  selectedPage = page || 1;
+  nominationSelect.value = block;
+  const nominees = nominations.get(block) ?? [];
   const signature = JSON.stringify(nominees.map(nominee => [nominee.id, nomineeName(nominee)]));
   if (nomineeOptionsSignature !== signature) {
     const previous = nomineeSelect.value;
@@ -141,13 +170,25 @@ function drawNominees() {
   const status = byId("nominee-status");
   setText(status, live ? `В эфире · ${live.category}${marker}` : "В эфире · пусто");
   status.dataset.live = Boolean(live);
-  byId("nomination-navigation").hidden = Math.max(pageCount, onAir ? live.pageCount : 0) <= 1;
-  setText(byId("nomination-page"), `Страница ${page} из ${pageCount || 1}`);
-  byId("nomination-previous").disabled = locked || page <= 1;
-  byId("nomination-next").disabled = locked || page >= pageCount;
+  byId("nomination-navigation").hidden = !blockOrder.length;
+  setText(byId("nomination-page"), pageCount ? `Страница ${page} из ${pageCount}` : "Блок не выбран");
+  for (const [direction, offset, pageLabel] of [["previous", -1, "Предыдущая страница"], ["next", 1, "Следующая страница"]]) {
+    const button = byId(`nomination-${direction}`);
+    const target = adjacentNomination(position, offset);
+    const blockLabel = !block ? "Показать первый блок" : offset < 0 ? "Предыдущий блок" : "Следующий блок";
+    const label = target && target.block !== block ? `${blockLabel} · ${blockDescription(target.block)}` : pageLabel;
+    button.disabled = !connected;
+    button.setAttribute("aria-disabled", String(locked || !target));
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
+  const nextBlock = blockOrder[blockOrder.indexOf(block) + 1];
+  byId("nomination-up-next").hidden = !blockOrder.length;
+  setText(byId("nomination-up-next-label"), block ? "Следующий блок" : "Первый блок");
+  setText(byId("nomination-up-next-name"), nextBlock ? blockDescription(nextBlock) : "Нет следующего блока");
   byId("edit-nominee").hidden = !nominees.length;
   byId("edit-nominee").disabled = locked || !nominees.length;
-  byId("show-nominee").disabled = locked || !nominees.length;
+  byId("show-nominee").disabled = locked || Boolean(live) || !blockOrder.length;
   byId("hide-nominee").disabled = locked || !live;
   byId("add-nominee").disabled = locked;
   byId("import-nominees").disabled = locked;
@@ -156,31 +197,36 @@ function drawNominees() {
 }
 
 function turnNominationPage(offset) {
-  const { block, page, pageCount, onAir } = nominationControls();
-  const next = page + offset;
-  if (next < 1 || next > pageCount) return;
-  if (onAir) {
-    action("nominee.show", { block, page: next });
-  } else {
-    plannedPage = next;
-    drawNominees();
-  }
+  if (!connected || pending) return;
+  const target = adjacentNomination(nominationControls(), offset);
+  if (target) action("nominee.show", target);
 }
 
 function drawAudio() {
   const caption = state?.caption;
   const status = caption?.status ?? "idle";
+  const source = caption?.source ?? "audio";
+  const testing = source === "test";
   const active = status === "listening" || status === "starting";
   const locked = active || status === "stopping";
-  if (locked && [...audioInput.options].some(({ value }) => value === caption.device)) {
+  if (!testing && locked && [...audioInput.options].some(({ value }) => value === caption.device)) {
     audioInput.value = caption.device;
   }
-  capture.disabled = !connected || pending || status === "stopping" || (!active && (!audioInput.value || deviceBusy));
+  capture.disabled = !connected || pending || status === "stopping" ||
+    (!active && !testing && (!audioInput.value || deviceBusy || modelBusy));
   setText(capture, active || status === "stopping" ? "Остановить" : "Запустить");
   capture.classList.toggle("primary", !active && status !== "stopping");
   capture.classList.toggle("secondary", active || status === "stopping");
   audioInput.disabled = !connected || deviceBusy || locked || !audioInput.value;
   refreshDevices.disabled = !connected || deviceBusy || locked;
+  byId("caption-device").hidden = testing;
+  const meter = byId("audio-level");
+  meter.hidden = testing;
+  meter.value = caption?.level ?? 0;
+  for (const button of captionSources) {
+    button.disabled = !connected || pending || status === "stopping";
+    button.setAttribute("aria-pressed", String(button.dataset.captionSource === source));
+  }
   const toggle = byId("toggle-caption");
   toggle.disabled = !connected || pending;
   setText(toggle, caption?.visible === false ? "Показать строку" : "Скрыть строку");
@@ -190,19 +236,54 @@ function drawAudio() {
     button.setAttribute("aria-disabled", String(!connected || pending));
     button.setAttribute("aria-pressed", String(button.dataset.captionVariant === variant));
   }
-  const demo = `/display/captions?demo=1&variant=${variant}`;
-  if (captionDemo.getAttribute("href") !== demo) captionDemo.href = demo;
-  const key = JSON.stringify([status, caption?.partial, caption?.text, caption?.error, deviceError]);
+  const error = (testing ? "" : deviceError) || caption?.error;
+  const loadingModel = !testing && status === "starting" && state?.captionModel?.active === "loading";
+  const key = JSON.stringify([source, status, error, loadingModel]);
   if (audioSignature !== key) {
     audioSignature = key;
     const label = byId("capture-status");
-    setText(label, captureLabels[status] ?? captureLabels.idle);
+    const labels = testing ? testLabels : captureLabels;
+    setText(label, loadingModel ? "Загружаем полную модель…" : labels[status] ?? labels.idle);
     label.dataset.live = status === "listening";
     label.dataset.error = status === "error";
-    setText(byId("caption-sample"), caption?.partial || caption?.text || "Распознанная речь появится здесь.");
-    message(byId("audio-error"), deviceError || caption?.error);
+    message(byId("audio-error"), error);
   }
-  byId("audio-level").value = caption?.level ?? 0;
+}
+
+function drawCaptionModel() {
+  const { path = "", active, warning } = state?.captionModel ?? {};
+  if (lastModelPath !== path) {
+    lastModelPath = path;
+    captionModelPath.value = path;
+    message(captionModelError);
+  }
+  const labels = {
+    full: "Модель · Полная",
+    selected: "Полная модель выбрана",
+    loading: "Загружаем полную модель…",
+    light: "Модель · Встроенная лёгкая",
+  };
+  setText(byId("caption-model-status"), modelBusy ? "Проверяем папку модели…" : labels[active] ?? labels.light);
+  message(byId("caption-model-warning"), warning);
+  const status = state?.caption.status;
+  const locked = status === "stopping" || (state?.caption.source === "audio" &&
+    (status === "starting" || status === "listening"));
+  byId("caption-model-locked").hidden = !locked;
+  captionModelPath.disabled = !connected || pending || locked || modelBusy;
+  byId("caption-model-connect").disabled = captionModelPath.disabled;
+  byId("caption-model-light").disabled = captionModelPath.disabled || !path;
+}
+
+const digitBackgroundLevel = byId("digit-background-level");
+const digitBackgroundToggle = byId("digit-background-toggle");
+const digitBackgroundError = byId("digit-background-error");
+let savedBackgroundLevel;
+
+function showBackgroundLevel() {
+  const value = Number(digitBackgroundLevel.value);
+  const label = value === Number(digitBackgroundLevel.min) ? "−∞ дБ" : `${String(value).replace("-", "−")} дБ`;
+  setText(byId("digit-background-value"), label);
+  digitBackgroundLevel.setAttribute("aria-valuetext", label);
 }
 
 function drawDigits() {
@@ -219,10 +300,20 @@ function drawDigits() {
   }
   digitButtons.forEach((button) => { button.disabled = !connected || pending || digits.length >= 3; });
   byId("clear-digits").disabled = !connected || pending || !digits.length;
+
+  const background = state?.digitBackground;
+  if (background && background.levelDb !== savedBackgroundLevel) {
+    savedBackgroundLevel = background.levelDb;
+    digitBackgroundLevel.value = savedBackgroundLevel ?? digitBackgroundLevel.min;
+    showBackgroundLevel();
+  }
+  digitBackgroundLevel.disabled = digitBackgroundToggle.disabled = !connected || pending || !background;
+  setText(digitBackgroundToggle, background?.enabled ? "Выключить фон" : "Включить фон");
 }
 
 function render() {
   drawAudio();
+  drawCaptionModel();
   drawNominees();
   drawDigits();
 }
@@ -234,12 +325,13 @@ function receive(next, newConnection = false) {
   updatePreview();
 }
 
-async function request(url, body) {
+async function request(url, body, signal) {
   const options = body ? {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  } : undefined;
+    signal,
+  } : { signal };
   return readResponse(await fetch(url, options));
 }
 
@@ -373,6 +465,39 @@ capture.addEventListener("click", () => {
   else action("caption.start", { device: audioInput.value });
 });
 byId("toggle-caption").addEventListener("click", () => action("caption.toggle"));
+async function saveCaptionModel(path) {
+  if (modelBusy || !connected) return;
+  modelBusy = true;
+  message(captionModelError);
+  render();
+  try {
+    const result = await request("/api/action", { action: "caption.model", path }, AbortSignal.timeout(12000));
+    receive(result.state);
+    captionModelPath.value = state.captionModel.path;
+  } catch (error) {
+    const reason = error.name === "TimeoutError" ? "Папка модели не ответила вовремя. Проверьте путь." : error.message;
+    message(captionModelError, error instanceof TypeError ? "Сервер не ответил. Проверьте подключение." : reason);
+  } finally {
+    modelBusy = false;
+    render();
+  }
+}
+byId("caption-model-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const path = captionModelPath.value.trim();
+  if (!path) {
+    message(captionModelError, "Укажите путь к распакованной папке модели.");
+    return;
+  }
+  saveCaptionModel(path);
+});
+byId("caption-model-light").addEventListener("click", () => saveCaptionModel(""));
+for (const button of captionSources) {
+  const source = button.dataset.captionSource;
+  button.addEventListener("click", () => {
+    if (connected && state.caption.source !== source) action("caption.source", { source, device: audioInput.value });
+  });
+}
 for (const button of captionVariants) {
   const variant = Number(button.dataset.captionVariant);
   button.addEventListener("click", () => {
@@ -380,8 +505,8 @@ for (const button of captionVariants) {
   });
 }
 nominationSelect.addEventListener("change", () => {
-  plannedPage = 1;
-  drawNominees();
+  const block = nominationSelect.value;
+  if (block) action("nominee.show", { block, page: 1 });
 });
 byId("add-nominee").addEventListener("click", () => openEditor());
 byId("edit-nominee").addEventListener("click", () => openEditor(selectedNominee()));
@@ -389,13 +514,28 @@ byId("nomination-previous").addEventListener("click", () => turnNominationPage(-
 byId("nomination-next").addEventListener("click", () => turnNominationPage(1));
 byId("show-nominee").addEventListener("click", () => {
   const { block, page } = nominationControls();
-  action("nominee.show", { block, page });
+  action("nominee.show", { block: block || blockOrder[0], page: page || 1 });
 });
 byId("hide-nominee").addEventListener("click", () => action("nominee.hide"));
 for (const button of digitButtons) {
   button.addEventListener("click", () => action("digit.add", { digit: Number(button.dataset.digit) }));
 }
 byId("clear-digits").addEventListener("click", () => action("digit.clear"));
+digitBackgroundLevel.addEventListener("input", showBackgroundLevel);
+digitBackgroundLevel.addEventListener("change", async () => {
+  const hadFocus = document.activeElement === digitBackgroundLevel;
+  const value = Number(digitBackgroundLevel.value);
+  const levelDb = value === Number(digitBackgroundLevel.min) ? null : value;
+  await action("digit.background.level", { levelDb }, digitBackgroundError);
+  digitBackgroundLevel.value = savedBackgroundLevel ?? digitBackgroundLevel.min;
+  showBackgroundLevel();
+  if (hadFocus && document.activeElement === document.body && !digitBackgroundLevel.disabled) {
+    digitBackgroundLevel.focus({ preventScroll: true });
+  }
+});
+digitBackgroundToggle.addEventListener("click", () => {
+  action("digit.background.enabled", { enabled: !state.digitBackground.enabled }, digitBackgroundError);
+});
 byId("close-dialog").addEventListener("click", () => dialog.close());
 byId("cancel-dialog").addEventListener("click", () => dialog.close());
 dialog.addEventListener("cancel", (event) => {
@@ -441,12 +581,12 @@ form.addEventListener("submit", async (event) => {
     const result = await action("nominee.save", payload, byId("form-error"));
     if (result) {
       const saved = state.nominees.find(({ id }) => id === result.savedId);
-      if (saved && nominationSelect.value !== nomineeBlock(saved)) {
-        nominationSelect.value = nomineeBlock(saved);
-        plannedPage = 1;
+      if (saved && !state.nomination && selectedBlock !== nomineeBlock(saved)) {
+        selectedBlock = nomineeBlock(saved);
+        selectedPage = 1;
         drawNominees();
       }
-      nomineeSelect.value = result.savedId;
+      if (saved && selectedBlock === nomineeBlock(saved)) nomineeSelect.value = result.savedId;
       dialog.close();
     }
   } catch (error) {
@@ -457,10 +597,15 @@ form.addEventListener("submit", async (event) => {
 });
 
 function drawImportForm() {
+  const hasWorkbook = workbookInput.files.length > 0;
+  const hasPhotos = photoArchive.files.length > 0 || photoFolder.files.length > 0;
   workbookInput.disabled = importBusy;
+  photoArchive.disabled = importBusy;
   photoFolder.disabled = importBusy;
   byId("close-nominee-import").disabled = importBusy;
-  byId("run-nominee-import").disabled = importBusy || !workbookInput.files.length || !photoFolder.files.length;
+  byId("import-nominee-workbook").disabled = importBusy || !hasWorkbook;
+  byId("import-nominee-photos").disabled = importBusy || !hasPhotos;
+  byId("run-nominee-import").disabled = importBusy || !hasWorkbook || !hasPhotos;
 }
 
 function showImportStatus(text, error = false) {
@@ -478,46 +623,74 @@ byId("close-nominee-import").addEventListener("click", () => importDialog.close(
 importDialog.addEventListener("cancel", event => {
   if (importBusy) event.preventDefault();
 });
-importForm.addEventListener("change", () => {
+importForm.addEventListener("change", ({ target }) => {
+  if (target === photoArchive && photoArchive.files.length) photoFolder.value = "";
+  if (target === photoFolder && photoFolder.files.length) photoArchive.value = "";
   showImportStatus("");
   drawImportForm();
 });
 importForm.addEventListener("submit", async event => {
   event.preventDefault();
   if (importBusy) return;
-  const workbook = workbookInput.files[0];
-  const images = [...photoFolder.files].filter(file =>
+  const mode = event.submitter?.value ?? "both";
+  const useWorkbook = mode !== "photos";
+  const usePhotos = mode !== "workbook";
+  const workbook = useWorkbook ? workbookInput.files[0] : null;
+  const archive = usePhotos ? photoArchive.files[0] : null;
+  const folderFiles = usePhotos && !archive ? [...photoFolder.files] : [];
+  const images = folderFiles.filter(file =>
     /^[^/]+\/[^/]+\/[^/]+\.(?:jpe?g|png|webp)$/i.test(file.webkitRelativePath));
-  if (!workbook || !/\.xlsx$/i.test(workbook.name) || workbook.size > 5 * 1024 * 1024) {
+  if (useWorkbook && (!workbook || !/\.xlsx$/i.test(workbook.name) || !workbook.size || workbook.size > 5 * 1024 * 1024)) {
     showImportStatus("Выберите Excel-файл .xlsx размером до 5 МБ.", true);
     return;
   }
-  if (!images.length) {
-    showImportStatus("Выберите папку «ФОТО» с вложенными папками блоков.", true);
+  if (archive && (!archive.size || archive.size >= 1024 * 1024 * 1024)) {
+    showImportStatus("Выберите ZIP с фотографиями размером до 1 ГБ.", true);
+    return;
+  }
+  if (usePhotos && !images.length && !archive) {
+    showImportStatus("Выберите ZIP с фото или папку «ФОТО» с вложенными папками блоков.", true);
     return;
   }
   const describe = ({ webkitRelativePath, size }) => ({ path: webkitRelativePath, size });
   importBusy = true;
   drawImportForm();
-  showImportStatus("Проверяем Excel и имена фотографий…");
   try {
-    const plan = await request("/api/action", {
-      action: "nominee.import.plan",
-      workbook: await fileBase64(workbook, "таблицу Excel"),
-      photos: images.map(describe),
-    });
-    const photos = plan.matches.map(index => images[index]);
+    let photos = images;
+    if (mode === "both" && !archive) {
+      showImportStatus("Проверяем Excel и имена фотографий…");
+      const plan = await request("/api/action", {
+        action: "nominee.import.plan",
+        workbook: await fileBase64(workbook, "таблицу Excel"),
+        photos: images.map(describe),
+      });
+      photos = plan.matches.map(index => images[index]);
+    }
     const manifest = new TextEncoder().encode(JSON.stringify({
-      workbookSize: workbook.size, photos: photos.map(describe),
+      workbookSize: workbook?.size ?? 0, archiveSize: archive?.size ?? 0, photos: photos.map(describe),
     }));
     const length = new Uint8Array(4);
     new DataView(length.buffer).setUint32(0, manifest.length);
-    showImportStatus(`Загружаем фотографии · ${photos.length}`);
-    const body = new Blob([length, manifest, workbook, ...photos], { type: "application/octet-stream" });
+    showImportStatus(archive ? "Загружаем ZIP с фотографиями…" :
+      usePhotos ? `Загружаем фотографии · ${photos.length}` : "Импортируем таблицу…");
+    const body = new Blob([length, manifest, ...(workbook ? [workbook] : []), ...(archive ? [archive] : photos)],
+      { type: "application/octet-stream" });
     const response = await readResponse(await fetch("/api/nominees/import", { method: "POST", body }));
     receive(response.state);
-    importForm.reset();
-    showImportStatus(`Импорт завершён. Карточек обработано: ${response.imported}.`);
+    if (useWorkbook) workbookInput.value = "";
+    if (usePhotos) {
+      photoArchive.value = "";
+      photoFolder.value = "";
+    }
+    if (mode === "photos") {
+      showImportStatus(`Загружено фото · ${response.uploadedPhotos}\nПривязано к карточкам · ${response.linkedPhotos}\nОжидают карточек · ${response.pendingPhotos}`);
+    } else if (mode === "workbook") {
+      showImportStatus(`Обработано карточек · ${response.imported}\nБез фото · ${response.missingPhotos}`);
+    } else if (archive) {
+      showImportStatus(`Обработано карточек · ${response.imported}\nПривязано фото · ${response.linkedPhotos}\nБез фото · ${response.missingPhotos}`);
+    } else {
+      showImportStatus(`Импорт завершён. Карточек обработано: ${response.imported}.`);
+    }
   } catch (error) {
     showImportStatus(error instanceof TypeError ? "Сервер не ответил. Повторите импорт." : error.message, true);
   } finally {

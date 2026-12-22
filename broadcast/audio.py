@@ -8,6 +8,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from contextlib import closing, contextmanager
@@ -16,6 +17,9 @@ from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
 MODEL_DIRNAME = "vosk-model-small-ru-0.22"
+FULL_MODEL_FALLBACK = "Полная модель недоступна. Используется встроенная лёгкая модель."
+FULL_MODEL_LOAD_TIMEOUT = 90
+MODEL_MEMORY_RESERVE = 1536 * 1024 * 1024
 SAMPLE_RATE = 16000
 FRAME_BYTES = 1600
 NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -150,22 +154,71 @@ def _model_location(path):
         raise RuntimeError("Vosk не поддерживает символы в пути к модели. Запустите приложение из его папки.") from exc
 
 
-@contextmanager
-def _recognizer():
-    library_path, model_path = _find_vosk()
-    lib = _load_vosk(library_path)
-    model = lib.vosk_model_new(_model_location(model_path))
+def model_directory(value):
+    path = Path(value)
+    if not path.is_absolute():
+        raise RuntimeError("Укажите полный путь к распакованной папке модели Vosk.")
+    try:
+        path = path.resolve(strict=True)
+        features = (path / "conf/mfcc.conf").is_file() or (path / "conf/fbank.conf").is_file()
+        graph = (path / "graph/HCLG.fst").is_file() or (
+            (path / "graph/HCLr.fst").is_file() and (path / "graph/Gr.fst").is_file())
+        if not ((path / "am/final.mdl").is_file() and (path / "conf/model.conf").is_file() and features and graph):
+            raise RuntimeError("В папке не найдены файлы модели Vosk. Выберите папку с am, conf и graph.")
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("Папка модели недоступна. Проверьте путь и распакуйте архив.") from exc
+    return path
+
+
+def check_model_directory(value):
+    try:
+        result = subprocess.run(
+            _worker_command("check-model", value), stdin=subprocess.DEVNULL, capture_output=True,
+            encoding="utf-8", creationflags=NO_CONSOLE, timeout=8,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Папка модели не отвечает. Проверьте путь или распакуйте модель на локальный диск.") from exc
+    except OSError as exc:
+        raise RuntimeError("Не удалось проверить папку модели.") from exc
+    if result.returncode:
+        raise RuntimeError(result.stdout.strip() or "Не удалось проверить папку модели.")
+    return result.stdout.strip()
+
+
+def _open_recognizer(lib, path):
+    model = lib.vosk_model_new(_model_location(path))
     if not model:
         raise RuntimeError("Не удалось открыть русскую модель Vosk.")
-    recognition = None
     try:
         recognition = lib.vosk_recognizer_new(model, SAMPLE_RATE)
         if not recognition:
             raise RuntimeError("Не удалось инициализировать распознавание Vosk.")
+    except BaseException:
+        lib.vosk_model_free(model)
+        raise
+    return model, recognition
+
+
+@contextmanager
+def _recognizer(full_model=None, emit=None):
+    library_path, bundled_model = _find_vosk()
+    lib = _load_vosk(library_path)
+    active = "light"
+    warning = ""
+    if full_model:
+        try:
+            model, recognition = _open_recognizer(lib, model_directory(full_model))
+            active = "full"
+        except (OSError, RuntimeError):
+            warning = FULL_MODEL_FALLBACK
+    if active == "light":
+        model, recognition = _open_recognizer(lib, bundled_model)
+    try:
+        if emit:
+            emit("model", (active, warning))
         yield lib, recognition
     finally:
-        if recognition:
-            lib.vosk_recognizer_free(recognition)
+        lib.vosk_recognizer_free(recognition)
         lib.vosk_model_free(model)
 
 
@@ -237,7 +290,7 @@ def _result(value, field):
     return json.loads(value or b"{}").get(field, "")
 
 
-def recognize(device_id, stop, emit):
+def _recognize(device_id, stop, emit, full_model=None):
     """Emit listening, changed partial text, final phrases, and peak levels in [0, 1]."""
     _windows_only()
     if stop.is_set():
@@ -247,7 +300,7 @@ def recognize(device_id, stop, emit):
     if stop.is_set():
         return
 
-    with _recognizer() as (lib, recognition):
+    with _recognizer(full_model, emit) as (lib, recognition):
         if stop.is_set():
             return
         with closing(_pcm_frames(device_id, stop)) as frames:
@@ -278,3 +331,135 @@ def recognize(device_id, stop, emit):
                     last_partial = partial
             if listening:
                 emit("final", _result(lib.vosk_recognizer_final_result(recognition), "text"))
+
+
+def _worker_command(*args):
+    return [sys.executable, "-B", "-u", "-X", "utf8", str(Path(__file__).resolve()), *args]
+
+
+def _model_memory_available():
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+            (field, ctypes.c_uint64) for field in (
+                "physical", "available_physical", "commit", "available_commit",
+                "virtual", "available_virtual", "extended",
+            )
+        ]
+    status = MemoryStatus()
+    status.length = ctypes.sizeof(status)
+    if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return min(status.available_physical, status.available_commit)
+    return None
+
+
+def _full_model_worker(device_id, stop, emit, full_model):
+    memory_warning = "Для полной модели не хватает свободной памяти. Используется встроенная лёгкая модель."
+    available = _model_memory_available()
+    if available is not None and available < MODEL_MEMORY_RESERVE:
+        return memory_warning
+
+    try:
+        process = subprocess.Popen(
+            _worker_command("recognize", device_id, full_model),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            encoding="utf-8", errors="replace", creationflags=NO_CONSOLE,
+        )
+    except OSError:
+        return FULL_MODEL_FALLBACK
+
+    messages = queue.Queue()
+
+    def read_events():
+        try:
+            for line in process.stdout:
+                messages.put(line)
+        finally:
+            messages.put(None)
+
+    reader = threading.Thread(target=read_events, name="vifm-model-events", daemon=True)
+    reader.start()
+    deadline = time.monotonic() + FULL_MODEL_LOAD_TIMEOUT
+    stop_deadline = None
+    model_ready = False
+    try:
+        while True:
+            now = time.monotonic()
+            if stop.is_set():
+                if stop_deadline is None:
+                    stop_deadline = now + 1.5
+                    try:
+                        process.stdin.close()
+                    except OSError:
+                        pass
+                if now >= stop_deadline:
+                    return ""
+            elif not model_ready:
+                if now >= deadline:
+                    return "Полная модель загружается слишком долго. Используется встроенная лёгкая модель."
+                available = _model_memory_available()
+                if available is not None and available < MODEL_MEMORY_RESERVE:
+                    return memory_warning
+            try:
+                line = messages.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if line is None:
+                if stop.is_set():
+                    return ""
+                if not model_ready:
+                    return FULL_MODEL_FALLBACK
+                raise RuntimeError("Полная модель завершила работу. Запустите распознавание снова или выберите лёгкую.")
+            event, value = json.loads(line)
+            if event == "error":
+                raise RuntimeError(value)
+            if event == "model":
+                model_ready = True
+            emit(event, value)
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        reader.join()
+        process.stdout.close()
+        process.stdin.close()
+
+
+def recognize(device_id, stop, emit, full_model=None):
+    """Keep the native full-model loader separate from the studio server."""
+    _windows_only()
+    if not full_model:
+        _recognize(device_id, stop, emit)
+        return
+    if stop.is_set():
+        return
+    warning = _full_model_worker(device_id, stop, emit, full_model)
+    if not warning or stop.is_set():
+        return
+
+    def emit_fallback(event, value):
+        emit(event, ("light", warning) if event == "model" else value)
+
+    _recognize(device_id, stop, emit_fallback)
+
+
+if __name__ == "__main__":
+    command, *args = sys.argv[1:]
+    if command == "check-model":
+        try:
+            path = model_directory(args[0])
+            _model_location(path)
+        except RuntimeError as exc:
+            print(exc)
+            sys.exit(1)
+        print(path)
+    elif command == "recognize":
+        stop = threading.Event()
+        threading.Thread(target=lambda: (sys.stdin.read(1), stop.set()), daemon=True).start()
+
+        def send(event, value):
+            print(json.dumps([event, value], ensure_ascii=False), flush=True)
+
+        try:
+            _recognize(args[0], stop, send, args[1])
+        except (OSError, RuntimeError) as exc:
+            send("error", str(exc))

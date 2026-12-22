@@ -55,23 +55,48 @@
           <a class="square" href="/display/captions" target="_blank" rel="noopener" aria-label="Открыть экран бегущей строки" title="Открыть экран бегущей строки"><svg><use href="#arrow"/></svg></a>
         </header>
         <div class="card-content caption-controls">
-          <label for="audio-input">Аудиовход</label>
-          <div class="input-row">
-            <select id="audio-input" disabled><option value="">Поиск устройств…</option></select>
-            <button type="button" class="square" id="refresh-devices" aria-label="Обновить список аудиовходов" title="Обновить список аудиовходов"><svg><use href="#refresh"/></svg></button>
+          <p class="control-label" id="caption-source-label">Источник текста</p>
+          <div class="caption-variants" id="caption-sources" role="group" aria-labelledby="caption-source-label">
+            <button type="button" class="button secondary" data-caption-source="audio" aria-pressed="true" disabled>Аудиовход</button>
+            <button type="button" class="button secondary" data-caption-source="test" aria-pressed="false" disabled>Тестовый поток</button>
+          </div>
+          <div class="caption-device" id="caption-device">
+            <label for="audio-input">Устройство ввода</label>
+            <div class="input-row">
+              <select id="audio-input" disabled><option value="">Поиск устройств…</option></select>
+              <button type="button" class="square" id="refresh-devices" aria-label="Обновить список аудиовходов" title="Обновить список аудиовходов"><svg><use href="#refresh"/></svg></button>
+            </div>
           </div>
           <div class="audio-status">
             <span class="status-text" id="capture-status" role="status">Захват остановлен</span>
             <meter min="0" max="1" value="0" id="audio-level" aria-label="Уровень входного сигнала"></meter>
           </div>
+          <div class="caption-model">
+            <p class="status-text" id="caption-model-status" role="status">Модель · Встроенная лёгкая</p>
+            <p class="inline-error" id="caption-model-warning" role="status" hidden></p>
+            <details id="caption-model-settings">
+              <summary>Подключить полную модель</summary>
+              <form id="caption-model-form">
+                <label for="caption-model-path">Путь к распакованной папке модели</label>
+                <input type="text" id="caption-model-path" autocomplete="off" spellcheck="false" maxlength="1024" placeholder="D:\Vosk\vosk-model-ru-0.42" required>
+                <div class="caption-model-actions">
+                  <button type="submit" class="button secondary" id="caption-model-connect" disabled>Подключить</button>
+                  <button type="button" class="button secondary" id="caption-model-light" disabled>Использовать лёгкую</button>
+                </div>
+                <p class="helper" id="caption-model-locked" hidden>Остановите распознавание, чтобы сменить модель.</p>
+                <p class="inline-error" id="caption-model-error" role="status" hidden></p>
+              </form>
+            </details>
+          </div>
           <p class="control-label" id="caption-variant-label">Анимация строки</p>
           <div class="caption-variants" id="caption-variants" role="group" aria-labelledby="caption-variant-label">
             <button type="button" class="button secondary" data-caption-variant="1" aria-pressed="false" disabled>1 · Появление</button>
             <button type="button" class="button secondary" data-caption-variant="2" aria-pressed="true" disabled>2 · Въезд</button>
-          </div>
-          <div class="caption-tools">
-            <p class="caption-sample" id="caption-sample">Распознанная речь появится здесь.</p>
-            <a class="text-button" id="caption-demo" href="/display/captions?demo=1&amp;variant=2" target="_blank" rel="noopener" title="Открыть тест выбранного варианта без микрофона">Тест строки<svg aria-hidden="true"><use href="#arrow"/></svg></a>
+            <button type="button" class="button secondary" data-caption-variant="3" aria-pressed="false" disabled>3 · Подсветка слова</button>
+            <button type="button" class="button secondary" data-caption-variant="4" aria-pressed="false" disabled>4 · По фразам</button>
+            <button type="button" class="button secondary" data-caption-variant="5" aria-pressed="false" disabled>5 · Смена вверх</button>
+            <button type="button" class="button secondary" data-caption-variant="6" aria-pressed="false" disabled>6 · Две строки</button>
+            <button type="button" class="button secondary" data-caption-variant="7" aria-pressed="false" disabled>Все варианты</button>
           </div>
           <p class="inline-error" id="audio-error" role="status" hidden></p>
         </div>
@@ -81,7 +106,7 @@
         </footer>
       </section>
 
-      <section class="control-card" aria-labelledby="nominee-heading">
+      <section class="control-card nomination-control-card" aria-labelledby="nominee-heading">
         <header class="card-header">
           <div class="card-heading"><span class="card-icon"><svg><use href="#award"/></svg></span><h3 id="nominee-heading">Номинации</h3></div>
           <a class="square" href="/display/nominees" target="_blank" rel="noopener" aria-label="Открыть экран номинаций" title="Открыть экран номинаций"><svg><use href="#arrow"/></svg></a>
@@ -89,11 +114,15 @@
         <div class="card-content nominee-controls">
           <label for="nomination-select">Блок</label>
           <select id="nomination-select" disabled><option value="">Блоков пока нет</option></select>
-          <div class="nomination-navigation" role="group" aria-label="Страницы блока" id="nomination-navigation" hidden>
+          <div class="nomination-navigation" role="group" aria-label="Страницы и блоки" id="nomination-navigation" hidden>
             <button type="button" class="square" id="nomination-previous" aria-label="Предыдущая страница" title="Предыдущая страница" disabled><svg aria-hidden="true"><use href="#previous"/></svg></button>
-            <p id="nomination-page" role="status">Страница 1 из 1</p>
+            <p id="nomination-page" role="status">Блок не выбран</p>
             <button type="button" class="square" id="nomination-next" aria-label="Следующая страница" title="Следующая страница" disabled><svg aria-hidden="true"><use href="#next"/></svg></button>
           </div>
+          <p class="nomination-up-next" id="nomination-up-next" hidden>
+            <span id="nomination-up-next-label">Следующий блок</span>
+            <strong id="nomination-up-next-name"></strong>
+          </p>
           <p class="status-text nominee-status" id="nominee-status" role="status">В эфире · пусто</p>
           <label for="nominee-select">Участники</label>
           <div class="input-row">
@@ -106,7 +135,7 @@
           </div>
         </div>
         <footer class="card-actions">
-          <button type="button" class="button primary grow" id="show-nominee" disabled>Показать блок</button>
+          <button type="button" class="button primary grow" id="show-nominee" disabled>Показать номинации</button>
           <button type="button" class="button secondary" id="hide-nominee" disabled>Скрыть</button>
         </footer>
       </section>
@@ -124,6 +153,15 @@
           <div class="keypad" id="keypad" role="group" aria-label="Добавить цифру">
             <button type="button" data-digit="1" disabled>1</button><button type="button" data-digit="2" disabled>2</button><button type="button" data-digit="3" disabled>3</button><button type="button" data-digit="4" disabled>4</button><button type="button" data-digit="5" disabled>5</button>
             <button type="button" data-digit="6" disabled>6</button><button type="button" data-digit="7" disabled>7</button><button type="button" data-digit="8" disabled>8</button><button type="button" data-digit="9" disabled>9</button><button type="button" data-digit="0" disabled>0</button>
+          </div>
+          <div class="digit-background">
+            <label for="digit-background-level">Служебный фон vMix</label>
+            <input id="digit-background-level" type="range" min="-121" max="0" value="-64"
+                   aria-valuetext="−64 дБ" aria-describedby="digit-background-help" disabled>
+            <output id="digit-background-value" for="digit-background-level">−64 дБ</output>
+            <p class="helper" id="digit-background-help">0 дБ на шкале соответствует примерно −52 dBFS RMS.</p>
+            <button type="button" class="button secondary" id="digit-background-toggle" disabled>Включить фон</button>
+            <p class="inline-error" id="digit-background-error" role="alert" hidden></p>
           </div>
         </div>
         <footer class="card-actions">
@@ -189,20 +227,24 @@
       <div class="dialog-body import-fields">
         <div class="photo-fields">
           <label for="nominee-workbook">Таблица Excel (.xlsx)</label>
-          <input id="nominee-workbook" type="file" accept=".xlsx" aria-describedby="nominee-excel-help" required>
+          <input id="nominee-workbook" type="file" accept=".xlsx" aria-describedby="nominee-excel-help">
           <p class="helper" id="nominee-excel-help">Столбцы «Блок», «Подразделение», «Имя», «Фамилия». Должность можно добавить отдельным столбцом.</p>
+          <button class="button secondary" id="import-nominee-workbook" type="submit" value="workbook" disabled>Импортировать таблицу</button>
         </div>
         <div class="photo-fields">
-          <label for="nominee-photo-folder">Папка «ФОТО»</label>
-          <input id="nominee-photo-folder" type="file" webkitdirectory multiple aria-describedby="nominee-folder-help" required>
-          <p class="helper" id="nominee-folder-help">Например, ФОТО/Блок 1/Анна Волкова.jpg. Возьмите имя и фамилию из таблицы и разделите их пробелом.</p>
+          <label for="nominee-photo-archive">ZIP с фотографиями</label>
+          <input id="nominee-photo-archive" type="file" accept=".zip,application/zip" aria-describedby="nominee-folder-help">
+          <label for="nominee-photo-folder" class="photo-folder-label">Или папка «ФОТО»</label>
+          <input id="nominee-photo-folder" type="file" webkitdirectory multiple aria-describedby="nominee-folder-help">
+          <p class="helper" id="nominee-folder-help">Папки внутри ZIP задают названия блоков. Например, Блок 1/Анна Волкова.jpg.</p>
+          <button class="button secondary" id="import-nominee-photos" type="submit" value="photos" disabled>Загрузить фото</button>
         </div>
         <p id="nominee-import-status" class="status-text" role="status" hidden></p>
       </div>
       <footer class="dialog-footer">
         <div class="dialog-actions">
           <button type="button" class="button secondary" id="close-nominee-import">Закрыть</button>
-          <button class="button primary" id="run-nominee-import" type="submit" disabled>Импортировать</button>
+          <button class="button primary" id="run-nominee-import" type="submit" value="both" disabled>Импортировать всё</button>
         </div>
       </footer>
     </form>

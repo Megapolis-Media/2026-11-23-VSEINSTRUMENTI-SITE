@@ -3,10 +3,11 @@ import { stat } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createAdminAuth, generateAdminPassword } from '../server/admin-auth.mjs'
+import { archiveDownload } from '../server/archive.mjs'
 import { createApi, json, problem } from '../server/api.mjs'
 import { demoRadio } from '../server/demo-radio.mjs'
 import { sendRaw, serveStatic } from '../server/static-media.mjs'
-import { openStore } from '../server/store.mjs'
+import { openStore, readSettings } from '../server/store.mjs'
 import { configureSupport, registerSupport } from '../server/support.mjs'
 
 const root = fileURLToPath(new URL('../public/', import.meta.url))
@@ -21,7 +22,8 @@ const data = resolve(process.env.VI_DATA_DIR || 'data')
 const uploads = join(data, 'media')
 const auth = createAdminAuth({ password: generatedPassword ?? configuredPassword, production })
 const support = await configureSupport({ production })
-const api = createApi(openStore(join(data, 'local.sqlite')), auth, { supportEnabled: Boolean(support) })
+const db = openStore(join(data, 'local.sqlite'))
+const api = createApi(db, auth, { uploads, supportEnabled: Boolean(support) })
 const mime = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml',
@@ -54,9 +56,19 @@ const server = createServer(async (request, response) => {
       file = join(directory, auth.authorized(request) ? 'admin.html' : 'admin-login.html')
     }
     if (!file.startsWith(directory + sep) || !mime[extname(file)]) throw problem(404, 'Файл не найден.')
+    let mediaId
+    let download
+    if (media && path.startsWith('archive/')) {
+      const record = readSettings(db).archive.find(item => item.visible && item.url === '/media/' + path)
+      const disposition = record && archiveDownload(record)
+      if (!disposition) throw problem(404, 'Запись удалена или недоступна.')
+      mediaId = record.filename
+      if (url.searchParams.get('download') === '1') download = disposition
+    }
     const metadata = await stat(file)
     if (!metadata.isFile()) throw problem(404, 'Файл не найден.')
-    return await serveStatic(request, response, { file, metadata, type: mime[extname(file)], media, asset: path.startsWith('assets/') })
+    if (download) response.setHeader('Content-Disposition', download)
+    return await serveStatic(request, response, { file, metadata, type: mime[extname(file)], media, mediaId, asset: path.startsWith('assets/') })
   } catch (error) {
     if (response.headersSent) return response.destroy()
     const status = error.status || (error.code === 'ENOENT' ? 404 : 500)

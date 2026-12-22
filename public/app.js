@@ -427,9 +427,9 @@ function setupArchive(config, radio) {
     play.setAttribute('aria-pressed', 'false')
     play.append(responsiveIcon('archive-play', 'archive-play-mobile'))
     const download = create('a', 'archive-download')
-    download.href = record.url
-    download.download = ''
-    download.target = '_blank'
+    download.href = record.filename ? record.url + '?download=1' : record.url
+    download.download = record.filename ? record.title + record.filename.slice(record.filename.lastIndexOf('.')) : ''
+    if (!record.filename) download.target = '_blank'
     download.rel = 'noopener noreferrer'
     download.setAttribute('aria-label', 'Скачать ' + record.title)
     download.append(responsiveIcon('archive-download', 'archive-download-mobile'))

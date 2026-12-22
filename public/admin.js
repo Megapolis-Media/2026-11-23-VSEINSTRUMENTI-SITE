@@ -1,13 +1,16 @@
 import { linkLabels } from './settings.js'
 import { parseMetrikaSnippet } from './metrika-snippet.js'
+import { archiveExtensions, archiveFileLimit, archiveLimit } from './archive-settings.js'
 
 const get = id => document.getElementById(id)
 const linksForm = get('links-form')
 const chatForm = get('chat-form')
 const metrikaForm = get('metrika-form')
+const archiveForm = get('archive-form')
 const logout = get('logout')
 const time = new Intl.DateTimeFormat('ru', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short' })
 let currentSettings
+let archiveBusy = false
 
 function node(tag, value = '', className = '') {
   const element = document.createElement(tag)
@@ -235,6 +238,87 @@ function control(label, className = 'admin-button') {
   return button
 }
 
+function renderArchive(records) {
+  currentSettings.archive = records
+  get('archive-count').textContent = `${records.length} из ${archiveLimit}`
+  const rows = records.map(record => {
+    const item = node('li')
+    const title = node('strong', record.title)
+    if (!record.visible) title.append(node('small', ' · Скрыта', 'admin-muted'))
+    const remove = control('Удалить', 'admin-button admin-button-danger')
+    remove.setAttribute('aria-label', 'Удалить запись «' + record.title + '»')
+    remove.addEventListener('click', () => {
+      if (archiveBusy || !window.confirm('Удалить запись «' + record.title + '» из архива?')) return
+      void changeArchive(async () => {
+        renderArchive(await api('archive', 'DELETE', { url: record.url }))
+        notice(get('archive-status'), 'Запись удалена.')
+      })
+    })
+    item.append(title, remove)
+    return item
+  })
+  get('admin-archive').replaceChildren(...(rows.length ? rows : [node('li', 'Записей пока нет.', 'admin-muted')]))
+}
+
+async function changeArchive(change) {
+  archiveBusy = true
+  archiveForm.querySelector('button').disabled = true
+  archiveForm.elements.files.disabled = true
+  get('admin-archive').inert = true
+  try {
+    await change()
+  } catch (error) {
+    notice(get('archive-status'), error.message, true)
+  } finally {
+    archiveBusy = false
+    archiveForm.querySelector('button').disabled = false
+    archiveForm.elements.files.disabled = false
+    get('admin-archive').inert = false
+  }
+}
+
+archiveForm.addEventListener('submit', event => {
+  event.preventDefault()
+  if (archiveBusy) return
+  const files = [...archiveForm.elements.files.files]
+  const status = get('archive-status')
+  if (!files.length) return
+  if (currentSettings.archive.length + files.length > archiveLimit) {
+    return notice(status, `В архиве можно хранить до ${archiveLimit} записей. Выберите меньше файлов или освободите место.`, true)
+  }
+  const invalid = files.find(file => !file.size || file.size > archiveFileLimit ||
+    !archiveExtensions.includes(file.name.split('.').pop().toLowerCase()))
+  if (invalid) return notice(status, `«${invalid.name}» не подходит. Выберите непустой аудиофайл до 35 МБ.`, true)
+
+  void changeArchive(async () => {
+    archiveForm.reset()
+    const failures = []
+    let uploaded = 0
+    for (const [index, file] of files.entries()) {
+      notice(status, `Загрузка ${index + 1} из ${files.length} · ${file.name}`)
+      try {
+        const query = new URLSearchParams({ filename: file.name })
+        const response = await fetch('/api/admin/archive?' + query, {
+          method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file
+        })
+        if (response.status === 401) {
+          failures.push('Сессия истекла. Войдите в админку снова.')
+          break
+        }
+        const result = await response.json().catch(() => null)
+        if (!response.ok) throw new Error(result?.error || (response.status === 413
+          ? 'Сервер отклонил размер файла.' : 'Сервер не принял файл.'))
+        if (!Array.isArray(result)) throw new Error('Не удалось подтвердить загрузку. Обновите список записей.')
+        renderArchive(result)
+        uploaded++
+      } catch (error) {
+        failures.push(`«${file.name}» · ${error.message}`)
+      }
+    }
+    notice(status, [`Загружено ${uploaded} из ${files.length}.`, ...failures].join(' '), failures.length > 0)
+  })
+})
+
 function renderChat({ messages }) {
   const list = get('admin-chat')
   const items = messages.map(message => {
@@ -342,6 +426,7 @@ try {
   applyLinks(currentSettings)
   applyChatSettings(currentSettings)
   applyMetrikaSettings(currentSettings)
+  renderArchive(currentSettings.archive)
   renderChat(data)
   renderMusic(data)
   notice(get('admin-status'))

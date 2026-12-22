@@ -79,7 +79,20 @@ export function saveSettings(db, input) {
       stored.links[key] = settingLink(input.links[key], key)
     }
   }
-  db.prepare('INSERT INTO settings (id, value) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value')
-    .run(JSON.stringify(stored))
+  writeSettings(db, stored)
   return readSettings(db)
+}
+
+export function updateArchive(db, update) {
+  const stored = storedSettings(db)
+  const archive = update(stored.archive ?? [])
+  stored.archive = archive
+  stored.sections = { ...stored.sections, archive: archive.some(record => record.visible) }
+  writeSettings(db, stored)
+  return archive
+}
+
+function writeSettings(db, settings) {
+  db.prepare('INSERT INTO settings (id, value) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value')
+    .run(JSON.stringify(settings))
 }

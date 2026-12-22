@@ -12,11 +12,15 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import uuid
+import zipfile
+import zlib
 from contextlib import ExitStack
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import cycle
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -32,22 +36,36 @@ MAX_REQUEST = 11 * 1024 * 1024
 MAX_WORKBOOK = 5 * 1024 * 1024
 MAX_IMPORT_MANIFEST = 2 * 1024 * 1024
 MAX_IMPORT = 1024 * 1024 * 1024
+MAX_IMPORT_PHOTOS = 5000
 PHOTO_NAME = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp)")
+IMPORT_PHOTO_NAME = re.compile(r"(.+)\.(?:jpe?g|png|webp)", re.IGNORECASE)
 TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
     ".svg": "image/svg+xml",
+    ".wav": "audio/wav",
 }
 DISPLAY_PAGES = {
     f"/display/{name}": "display.html" for name in ("captions", "nominees", "digits")
 }
 PAGES = {"/": "index.html", **DISPLAY_PAGES}
-DISPLAY_ASSETS = {"display.css", "display.js", "favicon.svg"}
+DISPLAY_ASSETS = {"display.css", "display.js", "favicon.svg", "digit-reveal.wav", "digit-clear.wav"}
 ASSETS = DISPLAY_ASSETS | {"admin.css", "admin.js", "studio.webp"}
-DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence", "variant")
-CAPTION_VARIANTS = (1, 2)
+DISPLAY_CAPTION_FIELDS = ("visible", "text", "partial", "sequence", "variant", "source", "stream")
+DIGIT_BACKGROUND_PREVIOUS_MIN_DB = -80
+DIGIT_BACKGROUND_SCALE_OFFSET_DB = 40
+DIGIT_BACKGROUND_MIN_DB = DIGIT_BACKGROUND_PREVIOUS_MIN_DB - DIGIT_BACKGROUND_SCALE_OFFSET_DB
+DIGIT_BACKGROUND_DEFAULT_DB = -64
+DIGIT_BACKGROUND_SCALE_VERSION = 2
+CAPTION_VARIANTS = (1, 2, 3, 4, 5, 6, 7)
+CAPTION_PAUSE_SECONDS = 10
+CAPTION_TEST_PHRASES = (
+    "Добрый вечер, коллеги! Сегодня вспоминаем самые яркие моменты года и знакомимся с героями нашего эфира.",
+    "В студии ВИ FM уже готовы истории команд, которые весь год помогали друг другу и радовали клиентов.",
+    "Через несколько минут мы объявим имена номинантов. Спасибо всем, кто присоединился к новогоднему эфиру!",
+)
 NOMINEES_PER_PAGE = 10
 
 
@@ -118,12 +136,18 @@ def name_key(name):
     return block_key(" ".join(name.split()))
 
 
+def import_block_key(block):
+    normalized = block_key(block)
+    number = re.fullmatch(r"(?:блок\s+)?([0-9]+)(?:[.,]0+)?", normalized)
+    return f'блок {number[1].lstrip("0") or "0"}' if number else normalized
+
+
 def nominee_full_name(nominee):
     return f'{nominee["firstName"]} {nominee["lastName"]}'
 
 
-def import_photo_files(photos):
-    if not isinstance(photos, list) or not 1 <= len(photos) <= 5000:
+def import_photo_files(photos, *, allow_empty=False):
+    if not isinstance(photos, list) or len(photos) > MAX_IMPORT_PHOTOS or (not photos and not allow_empty):
         raise ActionError("Выберите папку «ФОТО» с вложенными папками блоков.")
     files = []
     for photo in photos:
@@ -132,24 +156,63 @@ def import_photo_files(photos):
         path = field(photo.get("path"), "Путь к фотографии", 340, required=True)
         parts = path.split("/")
         size = photo.get("size")
-        filename = re.fullmatch(r"(.+)\.(?:jpe?g|png|webp)", parts[-1], re.IGNORECASE)
+        filename = IMPORT_PHOTO_NAME.fullmatch(parts[-1])
         if (len(parts) != 3 or any(part in ("", ".", "..") or "\\" in part for part in parts)
                 or not filename or type(size) is not int or size < 0):
             raise ActionError(f"Недопустимый файл «{path}».")
         stem = name_key(filename[1])
         if stem.isascii() and stem.isdecimal():
             stem = stem.lstrip("0") or "0"
-        files.append((path, size, (block_key(parts[1]), stem)))
+        block = field(parts[1], "Папка блока", 85, required=True)
+        files.append((path, size, (import_block_key(block), stem)))
     return files
 
 
-def import_plan(workbook, files):
+def zip_photo_files(archive):
+    entries = archive.infolist()
+    if len(entries) > 2 * MAX_IMPORT_PHOTOS:
+        raise ActionError("В ZIP слишком много файлов.")
+    members = []
+    for entry in entries:
+        parts = entry.filename.split("/")
+        if (entry.is_dir() or parts[0] == "__MACOSX" or parts[-1].startswith("._")
+                or not IMPORT_PHOTO_NAME.fullmatch(parts[-1])):
+            continue
+        if any(part in ("", ".", "..") or "\\" in part or ":" in part for part in parts):
+            raise ActionError(f'Некорректный путь к фото в ZIP «{entry.filename}».')
+        members.append((entry, parts))
+    if not members:
+        raise ActionError("В ZIP нет фотографий JPG, PNG или WebP.")
+    depths = {len(parts) for _, parts in members}
+    if depths != {2} and (depths != {3} or len({parts[0] for _, parts in members}) != 1):
+        raise ActionError("В ZIP разложите фото по папкам блоков, например Блок 1/Анна Волкова.jpg.")
+    if sum(entry.file_size for entry, _ in members) > MAX_IMPORT:
+        raise ActionError("Суммарный размер распакованных фото должен быть до 1 ГБ.")
+    files = import_photo_files([{"path": "/".join(("ФОТО", *parts[-2:])), "size": entry.file_size}
+                                for entry, parts in members])
+    return files, [entry for entry, _ in members]
+
+
+def import_rows(workbook):
     if not 0 < len(workbook) <= MAX_WORKBOOK:
         raise ActionError("Выберите Excel-файл .xlsx размером до 5 МБ.")
     try:
-        rows = parse_workbook(workbook)
+        return parse_workbook(workbook)
     except ValueError as exc:
         raise ActionError(str(exc)) from exc
+
+
+def import_photo_key(nominee, photos):
+    block = import_block_key(nominee_block(nominee))
+    key = block, name_key(nominee_full_name(nominee))
+    if key in photos:
+        return key
+    key = block, nominee.get("photoId")
+    return key if key in photos else None
+
+
+def import_plan(workbook, files):
+    rows = import_rows(workbook)
     photos_by_key = {}
     for index, (_, _, key) in enumerate(files):
         photos_by_key.setdefault(key, []).append(index)
@@ -157,12 +220,10 @@ def import_plan(workbook, files):
     errors = []
     used = {}
     for row in rows:
-        block = block_key(row["block"])
-        stem = nominee_full_name(row)
-        choices = photos_by_key.get((block, name_key(stem)), [])
-        if not choices and (photo_id := row.get("photoId")):
-            choices = photos_by_key.get((block, photo_id), [])
-            stem = photo_id
+        key = import_photo_key(row, photos_by_key)
+        choices = photos_by_key.get(key, [])
+        photo_id = row.get("photoId")
+        stem = photo_id if photo_id and (key is None or photo_id == key[1]) else nominee_full_name(row)
         label = f'Строка {row["row"]} · ФОТО/{row["block"]}/{stem}'
         if not choices:
             errors.append(f"{label} · фото не найдено.")
@@ -186,7 +247,7 @@ def import_plan(workbook, files):
 
 
 def nominee_import_key(nominee):
-    return (block_key(nominee_block(nominee)), name_key(nominee["firstName"]), name_key(nominee["lastName"]))
+    return (import_block_key(nominee_block(nominee)), name_key(nominee["firstName"]), name_key(nominee["lastName"]))
 
 
 def match_import_catalog(rows, nominees):
@@ -196,11 +257,17 @@ def match_import_catalog(rows, nominees):
         by_name.setdefault(nominee_import_key(item), []).append(item)
     matches = []
     replaced_ids = set()
+    seen = set()
     for row in rows:
         photo_id = row.get("photoId")
+        name = nominee_import_key(row)
+        key = name, photo_id
+        if key in seen:
+            raise ActionError(f'Строка {row["row"]}: карточка «{nominee_full_name(row)}» уже указана в таблице.')
+        seen.add(key)
         previous = by_id.get(photo_id)
         if previous is None:
-            candidates = by_name.get(nominee_import_key(row), [])
+            candidates = by_name.get(name, [])
             if photo_id:
                 # A legacy ID distinguishes people with the same name in one block.
                 candidates = [item for item in candidates if not item.get("photoId")]
@@ -225,6 +292,22 @@ def atomic_write(path, data):
         temp.unlink(missing_ok=True)
 
 
+def test_caption_stream(stop, emit):
+    emit("listening", "")
+    intervals = (0.235, 0.19, 0.28, 0.22, 0.31)
+    for phrase in cycle(CAPTION_TEST_PHRASES):
+        words = phrase.split()
+        for count in range(1, len(words)):
+            if stop.is_set():
+                return
+            emit("partial", " ".join(words[:count]))
+            if stop.wait(intervals[count % len(intervals)]):
+                return
+        emit("final", phrase)
+        if stop.wait(1.85):
+            return
+
+
 class Studio:
     def __init__(self, directory):
         self.catalog_path = directory / "studio.json"
@@ -235,27 +318,66 @@ class Studio:
         except FileNotFoundError:
             catalog = {}
         self.set_catalog([normalize_nominee(nominee) for nominee in catalog.get("nominees", [])])
+        self.pending_photos = {(block, stem): url for block, stem, url in catalog.get("pendingPhotos", [])}
+        photo_blocks = catalog.get("photoBlocks")
+        self.photo_blocks = photo_blocks if isinstance(photo_blocks, dict) else {}
         self.preferred_device = catalog.get("device", "")
+        background = catalog.get("digitBackground")
+        if not isinstance(background, dict):
+            background = {}
+        current_scale = background.get("scaleVersion") == DIGIT_BACKGROUND_SCALE_VERSION
+        minimum = DIGIT_BACKGROUND_MIN_DB if current_scale else DIGIT_BACKGROUND_PREVIOUS_MIN_DB
+        default = DIGIT_BACKGROUND_DEFAULT_DB if current_scale else -24
+        level = background.get("levelDb", default)
+        if level is not None:
+            if type(level) is not int or not minimum <= level <= 0:
+                level = DIGIT_BACKGROUND_DEFAULT_DB
+            elif not current_scale:
+                level -= DIGIT_BACKGROUND_SCALE_OFFSET_DB
+        self.digit_background = dict(enabled=background.get("enabled") is True, levelDb=level)
+        saved_model = catalog.get("captionModel", "")
+        self.caption_model = saved_model if isinstance(saved_model, str) else ""
+        self.model_in_use = "selected" if self.caption_model else "light"
+        self.model_warning = ""
         variant = catalog.get("captionVariant")
         if type(variant) is not int or variant not in CAPTION_VARIANTS:
             variant = 2
         self.condition = threading.Condition()
         self.device_lock = threading.Lock()
+        self.model_lock = threading.Lock()
         self.devices = []
         self.version = 0
         self.nomination = None
         self.digits = []
         self.round = 0
         self.caption = dict(status="idle", visible=True, text="", partial="", sequence=0, variant=variant,
-                            error="", device="", level=0)
+                            error="", device="", level=0, source="audio", stream=0)
+        self.caption_word_count = 0
+        self.caption_deadline = 0.0
+        self.caption_timer = None
         self.worker = None
+        self.worker_source = None
+        self.restart_device = None
         self.stop_event = None
         self.closed = False
 
-    def persist(self, nominees, device, *, caption_variant=None):
+    def persist(self, nominees, device, *, caption_variant=None, caption_model=None, pending_photos=None,
+                digit_background=None, photo_blocks=None):
         if caption_variant is None:
             caption_variant = self.caption["variant"]
-        data = json.dumps({"nominees": nominees, "device": device, "captionVariant": caption_variant},
+        if caption_model is None:
+            caption_model = self.caption_model
+        if pending_photos is None:
+            pending_photos = self.pending_photos
+        if digit_background is None:
+            digit_background = self.digit_background
+        if photo_blocks is None:
+            photo_blocks = self.photo_blocks
+        data = json.dumps({"nominees": nominees, "device": device, "captionVariant": caption_variant,
+                           "captionModel": caption_model,
+                           "digitBackground": dict(digit_background, scaleVersion=DIGIT_BACKGROUND_SCALE_VERSION),
+                           "pendingPhotos": [(*key, url) for key, url in pending_photos.items()],
+                           "photoBlocks": photo_blocks},
                           ensure_ascii=False, indent=2).encode("utf-8")
         try:
             atomic_write(self.catalog_path, data)
@@ -282,13 +404,15 @@ class Studio:
     def snapshot(self, *, display_only=False):
         with self.condition:
             state = dict(version=self.version, nomination=self.nomination, digits=self.digits,
-                         round=self.round, caption=self.caption)
+                         round=self.round, caption=self.caption, digitBackground=self.digit_background)
             if display_only:
                 state["caption"] = {field: self.caption[field] for field in DISPLAY_CAPTION_FIELDS}
             else:
                 state.update(nominees=self.nominees, nomineesPerPage=NOMINEES_PER_PAGE,
                              nominationBlocks={block: len(pages) for block, pages in self.nomination_pages.items()},
-                             preferredDevice=self.preferred_device)
+                             preferredDevice=self.preferred_device,
+                             captionModel=dict(path=self.caption_model, active=self.model_in_use,
+                                               warning=self.model_warning))
             return copy.deepcopy(state)
 
     def is_active_photo(self, path):
@@ -300,7 +424,7 @@ class Studio:
     def list_devices(self, refresh=True):
         with self.device_lock:
             with self.condition:
-                if self.worker or not refresh:
+                if self.worker_source == "audio" or not refresh:
                     return self.devices
             try:
                 devices = audio.list_devices()
@@ -319,7 +443,7 @@ class Studio:
     def clean_photo(self, url):
         if not url or self.is_active_photo(url):
             return
-        if any(nominee["photo"] == url for nominee in self.nominees):
+        if url in self.pending_photos.values() or any(nominee["photo"] == url for nominee in self.nominees):
             return
         name = url.removeprefix("/media/")
         if PHOTO_NAME.fullmatch(name):
@@ -382,60 +506,109 @@ class Studio:
                 self.clean_photo(nominee["photo"])
             raise
         self.set_catalog(updated)
+        self.refresh_nomination()
         if existing and existing["photo"] != nominee["photo"]:
             self.clean_photo(existing["photo"])
         return nominee["id"]
 
-    def import_nominees(self, rows, photos):
+    def imported_records(self, rows):
+        existing, replaced_ids = match_import_catalog(rows, self.nominees)
+        block_labels = self.photo_blocks.copy()
+        for item in self.nominees:
+            block = nominee_block(item)
+            block_labels.setdefault(import_block_key(block), block)
+        records = []
+        for row, previous in zip(rows, existing, strict=True):
+            block = row["block"]
+            record = {
+                **(previous or {}),
+                "id": previous["id"] if previous else uuid.uuid4().hex,
+                "name": nominee_full_name(row),
+                "firstName": row["firstName"], "lastName": row["lastName"],
+                "block": block_labels.setdefault(import_block_key(block), block), "category": row["category"],
+                "role": row["role"] or (previous.get("role", "") if previous else ""),
+                "photo": previous["photo"] if previous else "",
+            }
+            if photo_id := row.get("photoId"):
+                record["photoId"] = photo_id
+            records.append(record)
+        return records, replaced_ids
+
+    def import_nominees(self, rows, photos, folder_labels=None):
         with self.condition:
             if self.closed:
                 raise ActionError("Студия завершает работу.", HTTPStatus.SERVICE_UNAVAILABLE)
-            existing, replaced_ids = match_import_catalog(rows, self.nominees)
-            block_labels = {}
-            for item in self.nominees:
-                block = nominee_block(item)
-                block_labels.setdefault(block_key(block), block)
-            new_records = []
-            inserted = []
+            records, replaced_ids = self.imported_records(rows) if rows else (self.nominees, set())
+            uploaded = {key: f"/media/{file.name}" for key, file in photos.items()}
+            photo_blocks = {**self.photo_blocks, **(folder_labels or {})}
+            pending = {}
             replaced = []
+            for (block, stem), url in self.pending_photos.items():
+                key = import_block_key(block), stem
+                if key in pending:
+                    replaced.append(pending[key])
+                pending[key] = url
+            replaced.extend(pending[key] for key in uploaded if key in pending)
+            pending.update(uploaded)
+            used = set()
+            matched = []
+            for record in records:
+                key = import_photo_key(record, uploaded)
+                if key is None and rows and not record["photo"]:
+                    key = import_photo_key(record, pending)
+                if key is not None:
+                    if key in used:
+                        name = nominee_full_name(record)
+                        raise ActionError(f'Фото «{name}» в блоке «{nominee_block(record)}» подходит к нескольким карточкам.')
+                    used.add(key)
+                    replaced.append(record["photo"])
+                    record = {**record, "photo": pending[key]}
+                matched.append(record)
+            for key in used:
+                del pending[key]
+            updated = matched
+            if rows:
+                updated = [item for item in self.nominees if item["id"] not in replaced_ids] + matched
+            if folder_labels:
+                # The photo folders name the whole block, including cards still waiting for a photo.
+                for index, item in enumerate(updated):
+                    block = nominee_block(item)
+                    label = folder_labels.get(import_block_key(block), block)
+                    if label != block:
+                        updated[index] = {**item, "block": label}
+            inserted = []
             try:
-                for row, photo, previous in zip(rows, photos, existing, strict=True):
+                for photo in photos.values():
                     target = self.media / photo.name
                     photo.replace(target)
                     inserted.append(target)
-                    block = row["block"]
-                    record = {
-                        **(previous or {}),
-                        "id": previous["id"] if previous else uuid.uuid4().hex,
-                        "name": nominee_full_name(row),
-                        "firstName": row["firstName"], "lastName": row["lastName"],
-                        "block": block_labels.setdefault(block_key(block), block), "category": row["category"],
-                        "role": row["role"] or (previous.get("role", "") if previous else ""),
-                        "photo": f"/media/{target.name}",
-                    }
-                    if photo_id := row.get("photoId"):
-                        record["photoId"] = photo_id
-                    new_records.append(record)
-                    if previous:
-                        replaced.append(previous["photo"])
-                updated = [item for item in self.nominees if item["id"] not in replaced_ids] + new_records
-                self.persist(updated, self.preferred_device)
+                self.persist(updated, self.preferred_device, pending_photos=pending, photo_blocks=photo_blocks)
             except (ActionError, OSError) as exc:
                 for target in inserted:
                     self.clean_photo(f"/media/{target.name}")
                 if isinstance(exc, ActionError):
                     raise
                 raise ActionError("Не удалось сохранить фотографии.", HTTPStatus.INTERNAL_SERVER_ERROR) from exc
+            self.pending_photos = pending
+            self.photo_blocks = photo_blocks
             self.set_catalog(updated)
+            self.refresh_nomination()
             for photo in replaced:
                 self.clean_photo(photo)
             self.changed()
-            return {"state": self.snapshot(), "imported": len(rows)}
+            return {"state": self.snapshot(), "imported": len(rows), "uploadedPhotos": len(uploaded),
+                    "linkedPhotos": len(used), "pendingPhotos": len(uploaded.keys() - used),
+                    "missingPhotos": sum(not record["photo"] for record in matched) if rows else 0}
 
-    def show_nomination(self, block, page, *, after_delete=False):
+    def show_nomination(self, block, page, *, refresh=False):
+        if block not in self.nomination_pages:
+            key = import_block_key(block)
+            aliases = [label for label in self.nomination_pages if import_block_key(label) == key]
+            if len(aliases) == 1:
+                block = aliases[0]
         pages = self.nomination_pages.get(block, [])
         page_count = len(pages)
-        if after_delete:
+        if refresh:
             if not page_count:
                 self.hide_nomination()
                 return
@@ -453,8 +626,14 @@ class Studio:
         self.set_nomination(dict(block=block, category=category, page=page, pageCount=page_count,
                                  nominees=visible_nominees))
 
+    def refresh_nomination(self):
+        if self.nomination:
+            self.show_nomination(self.nomination["block"], self.nomination["page"], refresh=True)
+
     def set_nomination(self, nomination):
         previous = self.nomination
+        if previous == nomination:
+            return
         self.nomination = nomination
         if previous:
             for nominee in previous["nominees"]:
@@ -468,45 +647,163 @@ class Studio:
         updated = [item for item in self.nominees if item is not nominee]
         self.persist(updated, self.preferred_device)
         self.set_catalog(updated)
-        live = self.nomination
-        if live and (live["block"] == nominee_block(nominee) or
-                     any(item["id"] == id_ for item in live["nominees"])):
-            self.show_nomination(live["block"], live["page"], after_delete=True)
+        self.refresh_nomination()
         self.clean_photo(nominee["photo"])
 
-    def start_capture(self, device):
-        if self.worker:
-            raise ActionError("Захват уже запущен.", HTTPStatus.CONFLICT)
-        if not isinstance(device, str) or not any(item["id"] == device for item in self.devices):
-            raise ActionError("Выберите доступный аудиовход.")
+    def available_device(self, device):
+        return isinstance(device, str) and any(item["id"] == device for item in self.devices)
+
+    def remember_device(self, device):
         if self.preferred_device != device:
             self.persist(self.nominees, device)
             self.preferred_device = device
+
+    def clear_transcript(self, **fields):
+        self.cancel_caption_timer()
+        self.caption_word_count = 0
+        self.caption.update(text="", partial="", error="", level=0, sequence=0,
+                            stream=self.caption["stream"] + 1, **fields)
+
+    def cancel_caption_timer(self):
+        if self.caption_timer is not None:
+            self.caption_timer.cancel()
+            self.caption_timer = None
+
+    def schedule_caption_expiry(self, delay):
+        self.caption_timer = threading.Timer(delay, self.expire_caption)
+        self.caption_timer.daemon = True
+        self.caption_timer.start()
+
+    def expire_caption(self):
+        with self.condition:
+            if self.caption_timer is not threading.current_thread():
+                return
+            remaining = self.caption_deadline - time.monotonic()
+            if remaining > 0:
+                self.schedule_caption_expiry(remaining)
+            else:
+                self.caption_timer = None
+                self.caption.update(text="", partial="")
+                self.changed()
+
+    def update_transcript(self, value, *, final=False):
+        count = len(value.split())
+        # A retracted draft or a final confirmation of the same words does not extend the pause.
+        if count > self.caption_word_count:
+            self.caption_deadline = time.monotonic() + CAPTION_PAUSE_SECONDS
+            if self.caption_timer is None:
+                self.schedule_caption_expiry(CAPTION_PAUSE_SECONDS)
+        self.caption_word_count = 0 if final else max(self.caption_word_count, count)
+        if self.caption_timer is None:
+            return
+        if final:
+            if count:
+                self.caption.update(text=value, sequence=self.caption["sequence"] + 1)
+            self.caption["partial"] = ""
+        else:
+            self.caption["partial"] = value
+
+    def select_caption_model(self, path):
+        path = field(path, "Путь к папке модели", 1024)
+        if path.startswith('"') and path.endswith('"'):
+            path = path[1:-1].strip()
+        if not self.model_lock.acquire(blocking=False):
+            raise ActionError("Папка модели уже проверяется.", HTTPStatus.CONFLICT)
+        try:
+            with self.condition:
+                self.check_model_change()
+            if path:
+                try:
+                    path = audio.check_model_directory(path)
+                except RuntimeError as exc:
+                    raise ActionError(str(exc)) from exc
+            with self.condition:
+                self.check_model_change()
+                if path != self.caption_model:
+                    self.persist(self.nominees, self.preferred_device, caption_model=path)
+                    self.caption_model = path
+                self.model_in_use = "selected" if path else "light"
+                self.model_warning = ""
+                self.changed()
+                return {"state": self.snapshot(), "savedId": None}
+        finally:
+            self.model_lock.release()
+
+    def check_model_change(self):
+        if self.closed:
+            raise ActionError("Студия завершает работу.", HTTPStatus.SERVICE_UNAVAILABLE)
+        if self.worker_source == "audio":
+            raise ActionError("Остановите распознавание, чтобы сменить модель.", HTTPStatus.CONFLICT)
+
+    def start_worker(self, device):
+        source = self.caption["source"]
+        if source == "audio" and self.caption_model:
+            self.model_in_use = "loading"
+            self.model_warning = ""
         self.stop_event = threading.Event()
-        self.caption.update(status="starting", device=device, text="", partial="", error="", level=0)
-        self.worker = threading.Thread(target=self.capture, args=(device, self.stop_event), daemon=True)
+        self.clear_transcript(status="starting", device=device)
+        self.worker_source = source
+        self.worker = threading.Thread(target=self.capture,
+                                       args=(source, device, self.stop_event, self.caption["stream"], self.caption_model),
+                                       daemon=True)
         self.worker.start()
 
+    def start_capture(self, device):
+        if self.worker:
+            raise ActionError("Поток уже запущен.", HTTPStatus.CONFLICT)
+        if self.caption["source"] == "audio":
+            if not self.available_device(device):
+                raise ActionError("Выберите доступный аудиовход.")
+            self.remember_device(device)
+        else:
+            device = ""
+        self.start_worker(device)
+
     def stop_capture(self):
+        self.restart_device = None
         if self.worker:
             self.caption.update(status="stopping", level=0)
             self.stop_event.set()
 
-    def capture(self, device, stop):
+    def select_caption_source(self, source, device):
+        if source not in ("audio", "test"):
+            raise ActionError("Выберите аудиовход или тестовый поток.")
+        if source == self.caption["source"]:
+            return
+        if self.caption["status"] == "stopping":
+            raise ActionError("Дождитесь остановки текущего потока.", HTTPStatus.CONFLICT)
+
+        restart = None
+        if self.worker:
+            if source == "test":
+                restart = ""
+            else:
+                device = device or self.preferred_device
+                if self.available_device(device):
+                    self.remember_device(device)
+                    restart = device
+        self.clear_transcript(source=source, status="idle", device="")
+        if self.worker:
+            self.stop_capture()
+            self.restart_device = restart
+
+    def capture(self, source, device, stop, stream, full_model):
         error = ""
 
         def emit(event, value):
             with self.condition:
+                if self.closed or stream != self.caption["stream"]:
+                    return
                 if event == "final":
-                    if value:
-                        self.caption.update(text=value, sequence=self.caption["sequence"] + 1)
-                    self.caption["partial"] = ""
+                    self.update_transcript(value, final=True)
                 elif stop.is_set():
                     return
+                elif event == "model":
+                    self.model_in_use, self.model_warning = value
                 elif event == "listening":
                     self.caption["status"] = "listening"
                 elif event == "partial" and self.caption["partial"] != value:
-                    self.caption["partial"] = value
+                    self.update_transcript(value)
                 elif event == "level" and self.caption["level"] != value:
                     self.caption["level"] = value
                 else:
@@ -514,34 +811,53 @@ class Studio:
                 self.changed()
 
         try:
-            audio.recognize(device, stop, emit)
+            if source == "test":
+                test_caption_stream(stop, emit)
+            elif full_model:
+                audio.recognize(device, stop, emit, full_model)
+            else:
+                audio.recognize(device, stop, emit)
         except (OSError, RuntimeError) as exc:
             error = str(exc)
         except Exception as exc:
             print(f"Audio capture error: {exc!r}", file=sys.stderr, flush=True)
-            error = "Не удалось выполнить распознавание. Проверьте аудиовход."
+            error = ("Не удалось запустить тестовый поток." if source == "test"
+                     else "Не удалось выполнить распознавание. Проверьте аудиовход.")
         finally:
             with self.condition:
                 self.worker = None
-                self.caption.update(status="error" if error else "idle", error=error, partial="", level=0)
+                self.worker_source = self.stop_event = None
+                restart, self.restart_device = self.restart_device, None
+                if restart is not None and not self.closed:
+                    self.start_worker(restart)
+                else:
+                    if stream != self.caption["stream"]:
+                        error = ""
+                    if self.model_in_use == "loading":
+                        self.model_in_use = "selected"
+                    self.caption.update(status="error" if error else "idle", error=error, partial="", level=0)
                 self.changed()
 
     def action(self, form):
+        command = form.get("action")
+        if command == "caption.model":
+            return self.select_caption_model(form.get("path"))
         with self.condition:
             if self.closed:
                 raise ActionError("Студия завершает работу.", HTTPStatus.SERVICE_UNAVAILABLE)
-            command = form.get("action")
             saved = None
             if command == "caption.start":
                 self.start_capture(form.get("device"))
             elif command == "caption.stop":
                 self.stop_capture()
+            elif command == "caption.source":
+                self.select_caption_source(form.get("source"), form.get("device"))
             elif command == "caption.toggle":
                 self.caption["visible"] = not self.caption["visible"]
             elif command == "caption.variant":
                 variant = form.get("variant")
                 if type(variant) is not int or variant not in CAPTION_VARIANTS:
-                    raise ActionError("Выберите вариант анимации 1 или 2.")
+                    raise ActionError("Выберите одну анимацию или вариант «Все варианты».")
                 if self.caption["variant"] != variant:
                     self.persist(self.nominees, self.preferred_device, caption_variant=variant)
                     self.caption["variant"] = variant
@@ -564,6 +880,22 @@ class Studio:
             elif command == "digit.clear":
                 self.digits.clear()
                 self.round += 1
+            elif command in ("digit.background.enabled", "digit.background.level"):
+                background = self.digit_background.copy()
+                if command == "digit.background.enabled":
+                    enabled = form.get("enabled")
+                    if type(enabled) is not bool:
+                        raise ActionError("Укажите, включён ли служебный фон.")
+                    background["enabled"] = enabled
+                else:
+                    level = form.get("levelDb")
+                    if "levelDb" not in form or (level is not None and
+                            (type(level) is not int or not DIGIT_BACKGROUND_MIN_DB <= level <= 0)):
+                        raise ActionError("Укажите уровень фона от −120 до 0 дБ или −∞.")
+                    background["levelDb"] = level
+                if background != self.digit_background:
+                    self.persist(self.nominees, self.preferred_device, digit_background=background)
+                    self.digit_background = background
             else:
                 raise ActionError("Действие не найдено.", HTTPStatus.NOT_FOUND)
             self.changed()
@@ -572,6 +904,7 @@ class Studio:
     def close(self):
         with self.condition:
             self.closed = True
+            self.cancel_caption_timer()
             self.stop_capture()
             worker = self.worker
             self.condition.notify_all()
@@ -741,36 +1074,78 @@ class Request(BaseHTTPRequestHandler):
         if not isinstance(manifest, dict):
             raise ActionError("Некорректный список файлов.")
         workbook_size = manifest.get("workbookSize")
-        files = import_photo_files(manifest.get("photos"))
-        if (type(workbook_size) is not int or not 0 < workbook_size <= MAX_WORKBOOK or
-                4 + manifest_size + workbook_size + sum(size for _, size, _ in files) != length):
+        archive_size = manifest.get("archiveSize", 0)
+        files = import_photo_files(manifest.get("photos"), allow_empty=True)
+        if (type(workbook_size) is not int or not 0 <= workbook_size <= MAX_WORKBOOK or
+                type(archive_size) is not int or archive_size < 0 or (archive_size and files) or
+                4 + manifest_size + workbook_size + archive_size + sum(size for _, size, _ in files) != length):
             raise ActionError("Размер файлов не совпадает с заявленным.")
-        rows, matches = import_plan(self.read_import_bytes(workbook_size), files)
-        if len(matches) != len(files):
-            raise ActionError("В загрузке есть лишние фотографии. Повторите импорт.")
+        if not workbook_size and not files and not archive_size:
+            raise ActionError("Выберите таблицу Excel, ZIP с фото или папку «ФОТО».")
+        workbook = self.read_import_bytes(workbook_size)
+        if workbook and files:
+            rows, matches = import_plan(workbook, files)
+            if len(matches) != len(files):
+                raise ActionError("В загрузке есть лишние фотографии. Повторите импорт.")
+        else:
+            rows = import_rows(workbook) if workbook else []
 
         studio = self.server.studio
+        if not files and not archive_size:
+            return studio.import_nominees(rows, {})
         try:
             with tempfile.TemporaryDirectory(prefix="import-", dir=studio.catalog_path.parent) as directory:
-                staged = []
-                first_error = ""
-                for path, size, _ in files:
-                    data = self.read_import_bytes(size)
-                    if first_error:
-                        continue
-                    try:
-                        extension = photo_extension(data)
-                    except ActionError:
-                        first_error = f"Не удалось прочитать фото «{path}». Подойдут JPG, PNG или WebP."
-                        continue
-                    target = Path(directory) / f"{uuid.uuid4().hex}.{extension}"
-                    target.write_bytes(data)
-                    staged.append(target)
-                if first_error:
-                    raise ActionError(first_error)
-                return studio.import_nominees(rows, [staged[index] for index in matches])
+                if archive_size:
+                    return self.receive_photo_archive(studio, rows, archive_size, Path(directory))
+                images = (self.read_import_bytes(size) for _, size, _ in files)
+                return self.store_import_photos(studio, rows, files, images, Path(directory))
         except OSError as exc:
             raise ActionError("Не удалось записать файлы импорта.", HTTPStatus.INTERNAL_SERVER_ERROR) from exc
+
+    def receive_photo_archive(self, studio, rows, size, directory):
+        with tempfile.TemporaryFile(dir=directory) as source:
+            while size:
+                chunk = self.read_import_bytes(min(size, 1024 * 1024))
+                source.write(chunk)
+                size -= len(chunk)
+            source.seek(0)
+            try:
+                with zipfile.ZipFile(source) as archive:
+                    files, members = zip_photo_files(archive)
+                    images = (archive.read(member) for member in members)
+                    return self.store_import_photos(studio, rows, files, images, directory, use_folder_labels=True)
+            except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, zlib.error, EOFError) as exc:
+                raise ActionError("Не удалось распаковать ZIP. Проверьте архив и убедитесь, что у него нет пароля.") from exc
+
+    def store_import_photos(self, studio, rows, files, images, directory, *, use_folder_labels=False):
+        keys = set()
+        labels = {}
+        for path, size, key in files:
+            if not 0 < size <= MAX_PHOTO:
+                raise ActionError(f'«{path}» · размер фото должен быть от 1 байта до 8 МБ.')
+            if key in keys:
+                raise ActionError(f'«{path}» · в блоке есть несколько файлов с одним именем или ID фото.')
+            keys.add(key)
+            if use_folder_labels:
+                label = path.split("/")[1].strip()
+                if labels.setdefault(key[0], label) != label:
+                    raise ActionError(f'Для блока «{label}» найдены папки с разными именами. Объедините их в одну.')
+        staged = {}
+        first_error = ""
+        for (path, _, key), data in zip(files, images, strict=True):
+            if first_error:
+                continue
+            try:
+                extension = photo_extension(data)
+            except ActionError:
+                first_error = f"Не удалось прочитать фото «{path}». Подойдут JPG, PNG или WebP."
+                continue
+            target = directory / f"{uuid.uuid4().hex}.{extension}"
+            target.write_bytes(data)
+            staged[key] = target
+        if first_error:
+            raise ActionError(first_error)
+        return studio.import_nominees(rows, staged, labels)
 
     def events(self):
         self.close_connection = True
